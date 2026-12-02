@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 'use client';
 
 import React, { useState } from 'react';
@@ -16,6 +17,16 @@ export const WalletButton: React.FC = () => {
   } = useWalletConnection();
 
   const [showMenu, setShowMenu] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!showMenu) return;
+    const onDown = (e: MouseEvent) => { if (containerRef.current && !containerRef.current.contains(e.target as Node)) setShowMenu(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setShowMenu(false); buttonRef.current?.focus(); } };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [showMenu]);
 
   const handleConnect = async (walletType: WalletType) => {
     try {
@@ -37,10 +48,10 @@ export const WalletButton: React.FC = () => {
 
   if (isConnected && publicKey) {
     return (
-      <div className="relative">
+      <div className="relative" ref={containerRef}>
         <button
           onClick={() => setShowMenu(!showMenu)}
-          className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
+          ref={buttonRef} aria-expanded={showMenu} aria-haspopup="menu" aria-controls="wallet-dropdown-menu" className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
         >
           {formatPublicKey(publicKey)}
         </button>
@@ -64,11 +75,11 @@ export const WalletButton: React.FC = () => {
   }
 
   return (
-    <div className="relative">
+    <div className="relative" ref={containerRef}>
       <button
         onClick={() => setShowMenu(!showMenu)}
         disabled={isConnecting}
-        className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
+        ref={buttonRef} aria-expanded={showMenu} aria-haspopup="menu" aria-controls="wallet-dropdown-menu" className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
       >
         {isConnecting ? 'Connecting...' : 'Connect Wallet'}
       </button>

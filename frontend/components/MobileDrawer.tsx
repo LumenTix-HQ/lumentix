@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NetworkSwitcher } from "@/components/NetworkSwitcher";
@@ -22,6 +22,50 @@ interface MobileDrawerProps {
 
 const MobileDrawer = ({ isOpen, onClose, navLinks, isAuthenticated, user, onLogout }: MobileDrawerProps) => {
   const pathname = usePathname();
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const el = drawerRef.current;
+    if (!el) return;
+    if (isOpen) el.removeAttribute("inert");
+    else el.setAttribute("inert", "");
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    prevFocusRef.current = document.activeElement as HTMLElement | null;
+    const focusables = () =>
+      Array.from(
+        drawerRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      );
+    (focusables()[0] ?? drawerRef.current)?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === "Tab") {
+        const items = focusables();
+        if (!items.length) return;
+        if (e.shiftKey && document.activeElement === items[0]) {
+          e.preventDefault();
+          items[items.length - 1].focus();
+        } else if (!e.shiftKey && document.activeElement === items[items.length - 1]) {
+          e.preventDefault();
+          items[0].focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      prevFocusRef.current?.focus?.();
+    };
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (isOpen) {
@@ -46,12 +90,12 @@ const MobileDrawer = ({ isOpen, onClose, navLinks, isAuthenticated, user, onLogo
       />
 
       <div
-        className={`fixed top-0 right-0 z-50 h-full w-72 bg-[#060609] border-l border-white/10 shadow-2xl transform transition-transform duration-300 ease-in-out flex flex-col ${
+        ref={drawerRef} id="mobile-drawer" role="dialog" aria-modal="true" aria-labelledby="mobile-drawer-title" aria-hidden={!isOpen} tabIndex={-1} className={`fixed top-0 right-0 z-50 h-full w-72 bg-[#060609] border-l border-white/10 shadow-2xl transform transition-transform duration-300 ease-in-out flex flex-col ${
           isOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
         <div className="flex items-center justify-between p-4 border-b border-white/10">
-          <span className="text-lg font-bold text-white">Menu</span>
+          <span id="mobile-drawer-title" className="text-lg font-bold text-white">Menu</span>
           <button
             onClick={onClose}
             className="p-2 text-gray-400 hover:text-white transition-colors"
