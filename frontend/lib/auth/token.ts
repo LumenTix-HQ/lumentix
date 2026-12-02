@@ -59,3 +59,9 @@ export function isTokenExpired(token: string): boolean {
   if (!payload || typeof payload.exp !== 'number') return true;
   return Date.now() / 1000 > payload.exp;
 }
+
+export function getTokenMaxAge(token: string, fallbackSeconds = 60 * 60 * 24 * 7): number {
+  const payload = decodeJwtPayload(token);
+  if (!payload || typeof payload.exp !== 'number') return fallbackSeconds;
+  return Math.max(0, Math.floor(payload.exp - Date.now() / 1000));
+}
