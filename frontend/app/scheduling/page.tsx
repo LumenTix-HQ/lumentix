@@ -8,42 +8,24 @@ import {
   type ScheduleConflictReport,
   type AlternativeSlot,
   type ConflictResolution,
+  schedulingService,
+  type OptimalTimingAnalysis,
+  type EventScheduleSuggestion,
 } from '@/lib/scheduling';
-
-interface OptimalTimingResult {
-  recommendedStartDate: string;
-  recommendedEndDate: string;
-  confidence: number;
-  factors: {
-    seasonalScore: number;
-    competitionScore: number;
-    demographicScore: number;
-    historicalPerformance: number;
-  };
-  reasoning: string[];
-}
-
-interface ScheduleSuggestion {
-  timeSlot: {
-    startDate: string;
-    endDate: string;
-  };
-  expectedAttendance: number;
-  revenueProjection: number;
-  competitionLevel: 'low' | 'medium' | 'high';
-  seasonalFactor: number;
-  confidence: number;
-}
+import type { EventCategory } from '@/types/event';
 
 export default function SchedulingOptimizationPage() {
-  const [analysisResult, setAnalysisResult] = useState<OptimalTimingResult | null>(null);
-  const [suggestions, setSuggestions] = useState<ScheduleSuggestion[]>([]);
+  const [analysisResult, setAnalysisResult] = useState<OptimalTimingAnalysis | null>(null);
+  const [suggestions, setSuggestions] = useState<EventScheduleSuggestion[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
     category: '',
     location: '',
     duration: 2,
     targetAudience: '',
+    startDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+    endDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
   });
 
   // Venue conflict detection state
@@ -116,30 +98,19 @@ export default function SchedulingOptimizationPage() {
 
   const analyzeOptimalTiming = async () => {
     setLoading(true);
+    setError(null);
     try {
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
-      const mockResult: OptimalTimingResult = {
-        recommendedStartDate: '2024-06-15T18:00:00Z',
-        recommendedEndDate: '2024-06-15T20:00:00Z',
-        confidence: 0.87,
-        factors: {
-          seasonalScore: 0.92,
-          competitionScore: 0.85,
-          demographicScore: 0.88,
-          historicalPerformance: 0.83,
-        },
-        reasoning: [
-          'June shows highest historical attendance for tech events',
-          'Low competition period identified',
-          'Optimized for young-adults preferences',
-          'Weekend evening slot maximizes attendance',
-        ],
-      };
-      
-      setAnalysisResult(mockResult);
-    } catch (error) {
-      console.error('Analysis failed:', error);
+      const result = await schedulingService.analyzeOptimalTiming({
+        category: formData.category as EventCategory,
+        location: formData.location,
+        duration: formData.duration,
+        ...(formData.targetAudience.trim()
+          ? { targetAudience: formData.targetAudience.trim() }
+          : {}),
+      });
+      setAnalysisResult(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to analyze optimal timing');
     } finally {
       setLoading(false);
     }
@@ -147,37 +118,23 @@ export default function SchedulingOptimizationPage() {
 
   const generateScheduleSuggestions = async () => {
     setLoading(true);
+    setError(null);
     try {
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      
-      const mockSuggestions: ScheduleSuggestion[] = [
-        {
-          timeSlot: {
-            startDate: '2024-06-15T18:00:00Z',
-            endDate: '2024-06-15T20:00:00Z',
-          },
-          expectedAttendance: 150,
-          revenueProjection: 7500,
-          competitionLevel: 'low',
-          seasonalFactor: 1.2,
-          confidence: 0.89,
-        },
-        {
-          timeSlot: {
-            startDate: '2024-06-22T19:00:00Z',
-            endDate: '2024-06-22T21:00:00Z',
-          },
-          expectedAttendance: 135,
-          revenueProjection: 6750,
-          competitionLevel: 'medium',
-          seasonalFactor: 1.15,
-          confidence: 0.82,
-        },
-      ];
-      
-      setSuggestions(mockSuggestions);
-    } catch (error) {
-      console.error('Suggestion generation failed:', error);
+      const start = formData.startDate
+        ? new Date(formData.startDate).toISOString()
+        : new Date(Date.now() + 7 * 86400000).toISOString();
+      const end = formData.endDate
+        ? new Date(formData.endDate).toISOString()
+        : new Date(Date.now() + 30 * 86400000).toISOString();
+      const result = await schedulingService.suggestEventSchedule({
+        category: formData.category as EventCategory,
+        location: formData.location,
+        duration: formData.duration,
+        dateRange: { start, end },
+      });
+      setSuggestions(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate schedule suggestions');
     } finally {
       setLoading(false);
     }
@@ -259,6 +216,12 @@ export default function SchedulingOptimizationPage() {
           </div>
         </div>
         
+        {error && (
+          <div role="alert" className="mb-4 p-3 rounded-md bg-red-50 border border-red-200 text-red-700 text-sm">
+            {error}
+          </div>
+        )}
+
         <div className="flex gap-4">
           <button 
             onClick={analyzeOptimalTiming} 

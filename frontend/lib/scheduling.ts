@@ -1,6 +1,6 @@
 import { EventCategory } from '../types/event';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+import { apiRequest } from './api-client';
 
 export interface AnalyzeOptimalTimingRequest {
   category: EventCategory;
@@ -101,22 +101,7 @@ export interface ConflictResolution {
 
 class SchedulingService {
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const token = localStorage.getItem('authToken');
-    
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token && { Authorization: `Bearer ${token}` }),
-        ...options.headers,
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    return response.json();
+    return apiRequest<T>(endpoint, options);
   }
 
   async analyzeOptimalTiming(data: AnalyzeOptimalTimingRequest): Promise<OptimalTimingAnalysis> {

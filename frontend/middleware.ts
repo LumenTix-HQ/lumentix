@@ -14,6 +14,7 @@ export const config = {
     '/my-payments',
     '/reviews',
     '/scheduling',
+    '/scheduling/:path*',
     '/gamification',
     '/insurance',
     '/resale',
