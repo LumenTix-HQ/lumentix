@@ -1,3 +1,4 @@
+import { getTokenMaxAge } from '@/lib/auth/token';
 import { NextRequest, NextResponse } from 'next/server';
 
 /**
@@ -80,7 +81,7 @@ function setAuthCookies(
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: getTokenMaxAge(accessToken),
   });
   if (refreshToken) {
     response.cookies.set('lumentix_refresh_token', refreshToken, {
