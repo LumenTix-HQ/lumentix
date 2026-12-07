@@ -6,6 +6,9 @@ const BACKEND_ORIGIN = new URL(BACKEND_URL).origin;
 /** Top-level backend prefixes the browser is never allowed to reach via the proxy. */
 const BLOCKED_PREFIXES = ['internal'];
 
+/** Auth endpoints that issue or rotate raw session tokens must go through `/api/auth/*`. */
+const BLOCKED_AUTH_ENDPOINTS = new Set(['login', 'register', 'refresh']);
+
 function badRequest(message: string): NextResponse {
   return NextResponse.json({ message }, { status: 400 });
 }
@@ -39,6 +42,10 @@ function resolveUpstreamUrl(
   }
 
   if (BLOCKED_PREFIXES.includes(segments[0])) {
+    return null;
+  }
+
+  if (segments[0] === 'auth' && segments.length >= 2 && BLOCKED_AUTH_ENDPOINTS.has(segments[1])) {
     return null;
   }
 

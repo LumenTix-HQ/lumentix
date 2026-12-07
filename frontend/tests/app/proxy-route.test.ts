@@ -95,6 +95,39 @@ describe('api/proxy route', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each(['login', 'register', 'refresh'])(
+    'refuses to proxy /auth/%s token endpoints',
+    async (endpoint) => {
+      const request = buildRequest(
+        `https://lumentix.test/api/proxy/auth/${endpoint}`,
+        { method: 'POST', body: JSON.stringify({ email: 'a@b.c', password: 'pw' }) },
+      );
+
+      const res = await POST(request, paramsFor(['auth', endpoint]));
+
+      expect(res.status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('still allows proxying /auth/me', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ id: 'u1' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    const request = buildRequest('https://lumentix.test/api/proxy/auth/me', {
+      cookies: { [ACCESS_TOKEN_COOKIE]: 'token-123' },
+    });
+
+    const res = await GET(request, paramsFor(['auth', 'me']));
+
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('percent-encodes path segments', async () => {
     fetchMock.mockResolvedValue(new Response('', { status: 200 }));
 
