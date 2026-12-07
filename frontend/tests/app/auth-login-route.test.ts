@@ -124,6 +124,12 @@ describe('POST /api/auth/login', () => {
     const res = await POST(request);
 
     expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ ok: true, user: { id: 'u1' } });
+    expect(body).not.toHaveProperty('accessToken');
+    expect(body).not.toHaveProperty('refreshToken');
+    expect(body).not.toHaveProperty('access_token');
+    expect(body).not.toHaveProperty('refresh_token');
     const cookies = setCookieHeader(res);
     expect(cookies).toContain('lumentix_access_token=backend-access');
     expect(cookies).toContain('lumentix_refresh_token=backend-refresh');

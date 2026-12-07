@@ -14,6 +14,7 @@ vi.mock('next-intl', () => ({
 }));
 
 import LoginPage from '@/app/login/page';
+import { safeRedirectPath } from '@/lib/auth/redirect';
 
 const mockFetch = vi.fn();
 
@@ -67,6 +68,25 @@ describe('LoginPage', () => {
     await submit();
 
     await waitFor(() => expect(push).toHaveBeenCalledWith('/events'));
+  });
+
+  it('ignores a backslash-prefixed redirect parameter and falls back to /events', async () => {
+    redirectParam = '/\\evil.example.com';
+    mockFetch.mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({}) });
+    render(<LoginPage />);
+
+    await submit();
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/events'));
+  });
+
+  it('safeRedirectPath keeps same-origin relative paths and blocks backslashes and external origins', () => {
+    expect(safeRedirectPath('/events?tab=upcoming#top')).toBe('/events?tab=upcoming#top');
+    expect(safeRedirectPath('/\\evil.example.com')).toBe('/events');
+    expect(safeRedirectPath('\\/evil.example.com')).toBe('/events');
+    expect(safeRedirectPath('https://evil.example.com')).toBe('/events');
+    expect(safeRedirectPath('//evil.example.com')).toBe('/events');
+    expect(safeRedirectPath(null)).toBe('/events');
   });
 
   it('shows an error message on 401 and does not navigate', async () => {

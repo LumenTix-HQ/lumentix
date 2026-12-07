@@ -45,16 +45,17 @@ describe('RegisterPage', () => {
 
     expect(await screen.findByText('This email address is already taken')).toBeInTheDocument();
     expect(screen.getByLabelText('Email')).toHaveAttribute('aria-invalid', 'true');
-    expect(mockFetch).toHaveBeenCalledWith('/api/proxy/auth/register', expect.objectContaining({ method: 'POST' }));
+    expect(mockFetch).toHaveBeenCalledWith('/api/auth/register', expect.objectContaining({ method: 'POST' }));
     expect(push).not.toHaveBeenCalled();
   });
 
   it('redirects to login after a successful registration', async () => {
-    mockFetch.mockResolvedValue({ ok: true, status: 201, json: () => Promise.resolve({}) });
+    mockFetch.mockResolvedValue({ ok: true, status: 201, json: () => Promise.resolve({ ok: true }) });
     render(<RegisterPage />);
 
     await fillAndSubmit();
 
+    expect(mockFetch).toHaveBeenCalledWith('/api/auth/register', expect.objectContaining({ method: 'POST' }));
     await waitFor(() => expect(push).toHaveBeenCalledWith('/login?registered=1'));
   });
 });

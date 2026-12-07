@@ -7,8 +7,8 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { registerSchema, type RegisterFormValues } from '@/lib/schemas/auth.schema';
 
-// Requests go through the same-origin proxy so the API base is configured in one place.
-const REGISTER_URL = '/api/proxy/auth/register';
+// Requests go through the dedicated Next.js auth route so session cookies stay httpOnly.
+const REGISTER_URL = '/api/auth/register';
 
 const inputClass = (hasError: boolean) =>
   `w-full bg-white/5 border rounded-xl px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors ${
