@@ -59,3 +59,9 @@ export function isTokenExpired(token: string): boolean {
   if (!payload || typeof payload.exp !== 'number') return true;
   return Date.now() / 1000 > payload.exp;
 }
+
+/** Cookie lifetime in seconds matching the JWT `exp`, or `fallback` without one. */
+export function maxAgeFromJwt(token: string, fallback: number): number {
+  const exp = decodeJwtPayload(token)?.exp;
+  return typeof exp === 'number' ? Math.max(0, Math.floor(exp - Date.now() / 1000)) : fallback;
+}

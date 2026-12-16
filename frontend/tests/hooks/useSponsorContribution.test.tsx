@@ -1,100 +1,55 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { signTransaction } from '@stellar/freighter-api';
 
-const useWallet = vi.fn();
-const initiateSponsorship = vi.fn();
-const confirmSponsorship = vi.fn();
-const getSponsorEvent = vi.fn();
-
-vi.mock('@stellar/freighter-api', async () => (await import('../mocks/freighter')).freighterModule);
+const apiPost = vi.fn();
+const payToEscrow = vi.fn();
 
 vi.mock('@/contexts/WalletContext', () => ({
-  useWallet: (...a: unknown[]) => useWallet(...a),
+  useWallet: () => ({ publicKey: 'GABC', walletType: 'freighter', network: 'testnet' }),
 }));
-
-vi.mock('@/lib/api-client', () => ({
-  apiClient: {
-    initiateSponsorship: (...a: unknown[]) => initiateSponsorship(...a),
-    confirmSponsorship: (...a: unknown[]) => confirmSponsorship(...a),
-    getSponsorEvent: (...a: unknown[]) => getSponsorEvent(...a),
-  },
+vi.mock('@/lib/api-client', () => ({ apiPost: (...a: unknown[]) => apiPost(...a) }));
+vi.mock('@/lib/stellar/escrow-payment', () => ({
+  payToEscrow: (...a: unknown[]) => payToEscrow(...a),
 }));
 
 // eslint-disable-next-line import/first
 import { useSponsorContribution } from '@/hooks/useSponsorContribution';
-import { NetworkType } from '@/types/wallet';
 
-const tier = {
-  id: 'tier-1',
-  name: 'Gold',
-  minAmount: 500,
-  currency: 'XLM',
-};
+const tier = { id: 'tier-1', name: 'Gold', minAmount: 500, currency: 'XLM' };
 
-describe('useSponsorContribution (#1170)', () => {
+describe('useSponsorContribution (#1781)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useWallet.mockReturnValue({
-      publicKey: 'GABC…',
-      network: NetworkType.TESTNET,
-    });
-    initiateSponsorship.mockResolvedValue({ xdr: 'AAAA…', contributionId: 'c-1' });
-    confirmSponsorship.mockResolvedValue({ rank: 1, transactionHash: '0xhash' });
-    vi.mocked(signTransaction).mockResolvedValue({
-      signedTxXdr: 'signed-xdr',
-      signerAddress: 'GABC…',
-    });
-  });
-
-  it('routes initiation and confirmation through the shared api client', async () => {
-    const { result } = renderHook(() => useSponsorContribution('evt-1'));
-
-    await act(async () => {
-      await result.current.contribute(tier, 600, 'Acme', 'https://cdn.example.com/a.png');
-    });
-
-    expect(initiateSponsorship).toHaveBeenCalledWith('evt-1', {
-      tierId: 'tier-1',
-      amount: 600,
-      displayName: 'Acme',
-      logoUrl: 'https://cdn.example.com/a.png',
-      sponsorPublicKey: 'GABC…',
-    });
-    expect(signTransaction).toHaveBeenCalledWith('AAAA…', {
-      networkPassphrase: 'Test SDF Network ; September 2015',
-      address: 'GABC…',
-    });
-    expect(confirmSponsorship).toHaveBeenCalledWith('c-1', 'signed-xdr');
-    expect(result.current.status).toBe('confirmed');
-    expect(result.current.result).toEqual({
-      rank: 1,
-      transactionHash: '0xhash',
+    apiPost.mockResolvedValue({
       contributionId: 'c-1',
+      escrowWallet: 'GESCROW',
+      amount: 500,
+      currency: 'XLM',
     });
+    payToEscrow.mockResolvedValue('hash-1');
   });
 
-  it('carries a backend failure into a failed status', async () => {
-    initiateSponsorship.mockRejectedValue(new Error('Sponsorship service unavailable'));
+  it('runs intent, payment, then confirm', async () => {
     const { result } = renderHook(() => useSponsorContribution('evt-1'));
+    await act(() => result.current.contribute(tier));
 
-    await act(async () => {
-      await result.current.contribute(tier, 600);
-    });
+    expect(apiPost.mock.calls).toEqual([
+      ['/events/evt-1/tiers/contribute/intent', { tierId: 'tier-1' }],
+      ['/events/evt-1/tiers/contribute/confirm', { transactionHash: 'hash-1' }],
+    ]);
+    expect(payToEscrow).toHaveBeenCalledWith(
+      expect.objectContaining({ destination: 'GESCROW', amount: 500, reference: 'c-1' }),
+    );
+    expect(result.current.status).toBe('confirmed');
+  });
+
+  it('carries an intent failure into a failed status', async () => {
+    apiPost.mockRejectedValue(new Error('Tier is full'));
+    const { result } = renderHook(() => useSponsorContribution('evt-1'));
+    await act(() => result.current.contribute(tier));
 
     expect(result.current.status).toBe('failed');
-    expect(result.current.error).toBe('Sponsorship service unavailable');
-  });
-
-  it('enforces the tier minimum locally before calling the api', async () => {
-    const { result } = renderHook(() => useSponsorContribution('evt-1'));
-
-    await act(async () => {
-      await result.current.contribute(tier, 10);
-    });
-
-    expect(initiateSponsorship).not.toHaveBeenCalled();
-    expect(result.current.status).toBe('idle');
-    expect(result.current.error).toBe('Minimum contribution is 500 XLM');
+    expect(result.current.error).toBe('Tier is full');
+    expect(payToEscrow).not.toHaveBeenCalled();
   });
 });

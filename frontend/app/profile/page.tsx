@@ -231,7 +231,7 @@ export default function ProfilePage() {
     isSaving,
     updateDisplayName,
     updateEmailOptOut,
-    setWalletAddress,
+    refetch,
     deactivateAccount,
   } = useProfile();
   const { isAuthenticated } = useAuth();
@@ -436,7 +436,7 @@ export default function ProfilePage() {
               >
                 <WalletLinkSection
                   linkedAddress={profile?.walletAddress ?? null}
-                  onLinked={setWalletAddress}
+                  onLinked={() => refetch()}
                   onToast={pushToast}
                 />
               </SectionCard>

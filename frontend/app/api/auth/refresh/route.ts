@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { maxAgeFromJwt } from '@/lib/auth/token';
 
 export async function POST(request: NextRequest) {
   const refreshToken = request.cookies.get('lumentix_refresh_token')?.value;
@@ -32,7 +33,7 @@ export async function POST(request: NextRequest) {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 60 * 60 * 24 * 7,
+      maxAge: maxAgeFromJwt(data.access_token, 60 * 60 * 24 * 7),
     });
   }
 
