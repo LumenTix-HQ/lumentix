@@ -8,6 +8,8 @@ import { InsufficientFundsWarning } from '@/components/payments/InsufficientFund
 import TaxBreakdown from '@/components/TaxBreakdown';
 import type { TaxCalculationResult } from '@/types/tax';
 import { announceCartUpdate } from '@/lib/a11y';
+import { apiPost } from '@/lib/api-client';
+import { payToEscrow } from '@/lib/stellar/escrow-payment';
 
 interface PaymentFlowProps {
   eventId: string;
@@ -17,7 +19,13 @@ interface PaymentFlowProps {
 
 type FlowState = 'idle' | 'connecting' | 'initiating' | 'polling' | 'confirmed' | 'failed';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
+interface PaymentIntent {
+  paymentId: string;
+  memo: string;
+  amount: number;
+  currency: string;
+  escrowWallet: string;
+}
 
 export default function PaymentFlow({ eventId, ticketPrice, currency }: PaymentFlowProps) {
   const wallet = useWallet();
@@ -119,33 +127,25 @@ export default function PaymentFlow({ eventId, ticketPrice, currency }: PaymentF
       }
     }
 
-    const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
-    if (!token) {
-      setError('Please log in to register for this event');
-      setFlowState('idle');
-      return;
-    }
-
+    const state = wallet.state ?? (wallet as any);
     setFlowState('initiating');
     announceCartUpdate('Initiating payment…');
     try {
-      const res = await fetch(`${API_BASE}/payments/initiate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          eventId,
-          currency,
-          // Pass the tax-inclusive amount so the backend can record it
-          taxAmount: taxResult?.taxAmount ?? 0,
-          jurisdictionCode: taxResult?.jurisdictionCode ?? null,
-        }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message ?? 'Failed to initiate payment');
+      if (!state.publicKey || !state.walletType) {
+        throw new Error('Connect your wallet, then try again.');
       }
-      const data = await res.json();
-      setPaymentId(data.id);
+      const intent = await apiPost<PaymentIntent>('/payments/intent', { eventId, currency });
+      const transactionHash = await payToEscrow({
+        sourcePublicKey: state.publicKey,
+        walletType: state.walletType,
+        network: state.network,
+        destination: intent.escrowWallet,
+        amount: intent.amount,
+        currency: intent.currency,
+        reference: intent.memo,
+      });
+      await apiPost('/payments/confirm', { transactionHash });
+      setPaymentId(intent.paymentId);
       setFlowState('polling');
     } catch (e: any) {
       setError(e.message);

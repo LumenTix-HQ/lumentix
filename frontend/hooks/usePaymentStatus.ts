@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
+import { apiGet } from '@/lib/api-client';
 
 const DEFAULT_BASE_DELAY_MS = 3000;
 const DEFAULT_MAX_DELAY_MS = 30000;
@@ -50,9 +49,6 @@ export default function usePaymentStatus(
     setTimedOut(false);
     setIsPolling(true);
 
-    const getToken = () =>
-      typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
-
     const scheduleNext = () => {
       if (cancelled) return;
       // Stop polling once we've exhausted the attempt budget; surface a
@@ -70,18 +66,13 @@ export default function usePaymentStatus(
     const tick = async () => {
       if (cancelled) return;
       try {
-        const token = getToken();
-        const res = await fetch(`${API_BASE}/payments/${paymentId}/status`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (cancelled) return;
-          setStatus(data.status);
-          if (TERMINAL_STATUSES.has(data.status)) {
-            setIsPolling(false);
-            return;
-          }
+        const data = await apiGet<{ status: string }>(`/payments/${paymentId}/status`);
+        if (cancelled) return;
+        const next = String(data.status).toUpperCase();
+        setStatus(next);
+        if (TERMINAL_STATUSES.has(next)) {
+          setIsPolling(false);
+          return;
         }
       } catch {
         // ignore transient network errors; the backoff will retry
