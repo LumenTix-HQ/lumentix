@@ -24,9 +24,9 @@ import {
   BASE_FEE,
   Operation,
   Asset,
-  Memo,
 } from '@stellar/stellar-sdk';
 import * as crypto from 'crypto';
+import { toMemo } from './memo';
 import { PersistedXdr, XdrStatus } from './entities/persisted-xdr.entity';
 
 export type PaymentCallback = (
@@ -537,7 +537,7 @@ export class StellarService implements OnModuleDestroy {
           path: params.path,
         }),
       )
-      .addMemo(Memo.text(params.memo))
+      .addMemo(toMemo(params.memo))
       .setTimeout(30)
       .build();
 

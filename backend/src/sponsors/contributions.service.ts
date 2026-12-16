@@ -1,3 +1,4 @@
+import { isExpectedAsset } from '../stellar/asset-issuers';
 import {
   BadRequestException,
   ConflictException,
@@ -23,8 +24,7 @@ import { Event } from 'src/events/entities/event.entity';
 import { EventsService } from 'src/events/events.service';
 import { PaginationDto, paginate } from 'src/common/pagination';
 
-const SUPPORTED_ASSETS = ['XLM', 'USDC'] as const;
-type SupportedAsset = (typeof SUPPORTED_ASSETS)[number];
+type SupportedAsset = 'XLM' | 'USDC';
 
 export interface ContributionIntent {
   contributionId: string;
@@ -32,6 +32,7 @@ export interface ContributionIntent {
   amount: number;
   currency: string;
   memo: string;
+  memoType: 'hash';
 }
 
 @Injectable()
@@ -136,6 +137,7 @@ export class ContributionsService {
       amount: tierPrice!,
       currency: resolvedCurrency,
       memo: saved.id,
+      memoType: 'hash',
     };
   }
 
@@ -212,16 +214,11 @@ export class ContributionsService {
         );
       }
 
-      // 6. Validate asset type
-      const assetCode: string =
-        matchingOp.asset_type === 'native'
-          ? 'XLM'
-          : (matchingOp.asset_code ?? '');
-
-      if (!SUPPORTED_ASSETS.includes(assetCode.toUpperCase() as SupportedAsset)) {
-        await this.markFailedInTx(queryRunner, row.id, `Unsupported asset "${assetCode}".`);
+      // 6. Intents are priced in XLM (see createContribution)
+      if (!isExpectedAsset(matchingOp, 'XLM')) {
+        await this.markFailedInTx(queryRunner, row.id, 'Unsupported asset.');
         await queryRunner.commitTransaction();
-        throw new BadRequestException(`Asset "${assetCode}" is not supported.`);
+        throw new BadRequestException('Payment asset does not match expected currency.');
       }
 
       // 7. Validate amount matches tier price exactly
@@ -424,7 +421,13 @@ export class ContributionsService {
         _embedded: { records: PaymentOp[] };
       };
       return json._embedded.records.filter(
-        (op) => op.type === 'payment' || op.type === 'create_account',
+        (op) =>
+          [
+            'payment',
+            'create_account',
+            'path_payment_strict_receive',
+            'path_payment_strict_send',
+          ].includes(op.type),
       );
     } catch {
       return [];

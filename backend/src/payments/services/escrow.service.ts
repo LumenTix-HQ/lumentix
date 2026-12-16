@@ -37,10 +37,10 @@ export class EscrowService {
     private readonly eventCacheService: EventCacheService,
   ) {
     this.funderSecret =
-      this.configService.get<string>('ESCROW_FUNDER_SECRET') ?? '';
+      this.configService.get<string>('stellar.platformSecretKey') ?? '';
 
     if (!this.funderSecret) {
-      this.logger.warn('ESCROW_FUNDER_SECRET is not set.');
+      this.logger.warn('PLATFORM_SECRET_KEY is not set.');
     }
   }
 
@@ -64,9 +64,13 @@ export class EscrowService {
       return event.escrowPublicKey;
     }
 
-    if (event.status !== EventStatus.PUBLISHED) {
+    // DRAFT is allowed: publishing creates the escrow before the status change.
+    if (
+      event.status !== EventStatus.PUBLISHED &&
+      event.status !== EventStatus.DRAFT
+    ) {
       throw new BadRequestException(
-        `Cannot create escrow for event with status "${event.status}". Event must be published.`,
+        `Cannot create escrow for event with status "${event.status}".`,
       );
     }
 

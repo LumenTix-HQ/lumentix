@@ -293,12 +293,14 @@ export class EventsService {
       throw new ForbiddenException('You are not the organiser of this event.');
     }
     this.eventStateService.validateTransition(event.status, EventStatus.PUBLISHED);
+    // Escrow first: if it fails the event stays DRAFT. Keep the key on the
+    // entity so the save below does not overwrite it with null.
+    if (!event.escrowPublicKey) {
+      event.escrowPublicKey = await this.escrowService.createEscrow(event.id);
+    }
     event.status = EventStatus.PUBLISHED;
     await this.eventRepository.save(event);
     await this.eventCacheService.invalidateCacheEntry(id);
-    if (!event.escrowPublicKey || !event.escrowSecretEncrypted) {
-      await this.escrowService.createEscrow(event.id);
-    }
     await this.auditService.log({
       action: AuditAction.EVENT_PUBLISHED,
       userId: callerId,

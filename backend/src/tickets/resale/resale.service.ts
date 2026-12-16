@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -13,7 +14,8 @@ import {
   MarketplaceQueryDto,
   MarketplaceResponseDto,
 } from './dto/marketplace-query.dto';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { assetIssuer, isExpectedAsset } from '../../stellar/asset-issuers';
 import { TicketEntity } from '../entities/ticket.entity';
 import { Event } from '../../events/entities/event.entity';
 import { User } from '../../users/entities/user.entity';
@@ -61,6 +63,7 @@ export class ResaleService {
     private readonly fraudDetectionService: FraudDetectionService,
     @Inject(CACHE_MANAGER)
     private readonly cache: Cache,
+    private readonly dataSource: DataSource,
   ) {}
 
   async listTicketForResale(
@@ -85,6 +88,10 @@ export class ResaleService {
         `Resale price cannot exceed the maximum set for this event. ` +
         `Original price: ${originalPrice} ${event.currency}, max allowed: ${maxAllowed.toFixed(2)} ${dto.currency}.`,
       );
+    }
+
+    if (dto.currency && dto.currency !== 'XLM' && !assetIssuer(dto.currency)) {
+      throw new BadRequestException(`Resale in ${dto.currency} is not supported`);
     }
 
     ticket.isListed = true;
@@ -166,6 +173,9 @@ export class ResaleService {
     } catch {
       throw new BadRequestException('Transaction not found on Stellar network');
     }
+    if (!txRecord.successful) {
+      throw new BadRequestException('Transaction was not successful');
+    }
 
     // A transaction hash may fund only one purchase.
     const reused = await this.resaleTransactionRepo.findOne({
@@ -199,9 +209,7 @@ export class ResaleService {
         // The payment must come from the buyer's own wallet...
         (op.from ?? op.source_account) === buyerWallet &&
         // ...in the listing's currency.
-        (listingCurrency === 'XLM'
-          ? op.asset_type === 'native'
-          : op.asset_code === listingCurrency),
+        isExpectedAsset(op, listingCurrency),
     );
     if (!matchingOp) throw new BadRequestException('Payment destination does not match seller wallet');
 
@@ -214,27 +222,48 @@ export class ResaleService {
 
     const previousOwnerId = ticket.ownerId;
     const saleCurrency = ticket.listingCurrency ?? 'XLM';
-    ticket.ownerId = buyerId;
-    ticket.isListed = false;
-    ticket.listingPrice = null;
-    ticket.listingCurrency = null;
-    ticket.listedAt = null;
-    const savedTicket = await this.ticketRepo.save(ticket);
+    let resaleTx!: ResaleTransaction;
+    let savedTicket!: TicketEntity;
+    try {
+      await this.dataSource.transaction(async (manager) => {
+        const locked = await manager.findOne(TicketEntity, {
+          where: { id: ticket.id },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!locked?.isListed || locked.ownerId !== previousOwnerId) {
+          throw new ConflictException('This listing is no longer available');
+        }
 
-    const resaleTx = this.resaleTransactionRepo.create({
-      ticketId: ticket.id,
-      eventId: ticket.eventId,
-      sellerId: previousOwnerId,
-      buyerId,
-      salePrice,
-      currency: saleCurrency,
-      originalPrice,
-      organizerFee,
-      sellerPayout,
-      status: ResaleStatus.COMPLETED,
-      transactionHash: dto.transactionHash,
-    });
-    await this.resaleTransactionRepo.save(resaleTx);
+        // Insert first: a reused hash hits the unique index before any transfer.
+        resaleTx = await manager.save(
+          this.resaleTransactionRepo.create({
+            ticketId: ticket.id,
+            eventId: ticket.eventId,
+            sellerId: previousOwnerId,
+            buyerId,
+            salePrice,
+            currency: saleCurrency,
+            originalPrice,
+            organizerFee,
+            sellerPayout,
+            status: ResaleStatus.COMPLETED,
+            transactionHash: dto.transactionHash,
+          }),
+        );
+
+        locked.ownerId = buyerId;
+        locked.isListed = false;
+        locked.listingPrice = null;
+        locked.listingCurrency = null;
+        locked.listedAt = null;
+        savedTicket = await manager.save(locked);
+      });
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') {
+        throw new ConflictException('This transaction has already been used');
+      }
+      throw err;
+    }
 
     await this.auditService.log({
       action: AuditAction.RESALE_BOUGHT,

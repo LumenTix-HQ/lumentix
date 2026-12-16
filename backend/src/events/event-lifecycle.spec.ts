@@ -241,6 +241,17 @@ describe('Event Lifecycle — creation to escrow release', () => {
     expect(result.escrowPublicKey).toBe(ESCROW_PUBLIC_KEY);
   });
 
+  it('leaves the event in DRAFT when escrow creation fails', async () => {
+    const draft = { id: EVENT_ID, organizerId: ORGANIZER_ID, status: EventStatus.DRAFT };
+    jest.spyOn(eventsService, 'getEventById').mockResolvedValue(draft as never);
+    escrowService.createEscrow.mockRejectedValue(new Error('horizon down'));
+
+    await expect(
+      eventsService.publishEvent(EVENT_ID, ORGANIZER_ID),
+    ).rejects.toThrow('horizon down');
+    expect(draft.status).toBe(EventStatus.DRAFT);
+  });
+
   // ── Test 3: Escrow is NOT re-created if already present on publish ────────
 
   it('3. publishEvent — skips escrow creation when escrow already exists', async () => {
