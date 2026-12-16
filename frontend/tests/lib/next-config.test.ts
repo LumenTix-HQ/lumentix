@@ -1,13 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { createRequire } from 'node:module';
+import { buildCsp } from '@/lib/csp';
 
 const require = createRequire(import.meta.url);
 const {
   nextConfig,
-  contentSecurityPolicy,
   getAllowedImageHosts,
   DEFAULT_IMAGE_HOSTS,
-  THEME_INIT_HASH,
 } = require('../../next.config.base.js');
 
 describe('next.config image allowlist', () => {
@@ -40,11 +39,6 @@ describe('next.config image allowlist', () => {
 });
 
 describe('next.config security headers', () => {
-  it('sets a CSP with a hash for the inline theme bootstrap', () => {
-    expect(THEME_INIT_HASH).toMatch(/^'sha256-[A-Za-z0-9+/=]+'$/);
-    expect(contentSecurityPolicy({})).toContain(`script-src 'self' ${THEME_INIT_HASH}`);
-  });
-
   it('forbids framing and other baseline protections', async () => {
     const rules = await nextConfig.headers();
     expect(rules).toHaveLength(1);
@@ -57,23 +51,27 @@ describe('next.config security headers', () => {
       ]),
     );
 
-    expect(headers['Content-Security-Policy']).toContain("frame-ancestors 'none'");
-    expect(headers['Content-Security-Policy']).toContain("object-src 'none'");
+    expect(headers['Content-Security-Policy']).toBeUndefined();
     expect(headers['X-Frame-Options']).toBe('DENY');
     expect(headers['X-Content-Type-Options']).toBe('nosniff');
     expect(headers['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
     expect(headers['Permissions-Policy']).toContain('camera=()');
   });
+});
 
-  it('allows the configured analytics origin in connect-src only when valid', () => {
-    const withAnalytics = contentSecurityPolicy({
-      NEXT_PUBLIC_ANALYTICS_URL: 'https://analytics.example.com/script.js',
+describe('buildCsp (#1771)', () => {
+  it('uses a nonce with strict-dynamic and no unsafe-inline scripts', () => {
+    const csp = buildCsp('abc', { NODE_ENV: 'production' });
+    expect(csp).toContain("script-src 'self' 'nonce-abc' 'strict-dynamic';");
+    expect(csp).toContain("object-src 'none'");
+  });
+
+  it('adds valid API and analytics origins to connect-src only', () => {
+    const csp = buildCsp('n', {
+      NEXT_PUBLIC_API_URL: 'https://api.example.com/v1',
+      NEXT_PUBLIC_ANALYTICS_URL: 'not a url',
     });
-    expect(withAnalytics).toContain('connect-src');
-    expect(withAnalytics).toContain('https://analytics.example.com');
-
-    expect(contentSecurityPolicy({ NEXT_PUBLIC_ANALYTICS_URL: 'not a url' })).not.toContain(
-      'not a url',
-    );
+    expect(csp).toContain('https://api.example.com');
+    expect(csp).not.toContain('not a url');
   });
 });
