@@ -28,13 +28,17 @@ describe('StellarController', () => {
     expect(controller).toBeDefined();
   });
 
-  it('registers JwtAuthGuard on the controller', () => {
-    const guards = Reflect.getMetadata(GUARDS_METADATA, StellarController) as
-      | Array<new (...args: any[]) => unknown>
-      | undefined;
+  it.each(['getAccount', 'createTestnetAccount'] as const)(
+    'protects %s with JwtAuthGuard',
+    (route) => {
+      const guards = Reflect.getMetadata(
+        GUARDS_METADATA,
+        StellarController.prototype[route],
+      ) as unknown[] | undefined;
 
-    expect(guards).toContain(JwtAuthGuard);
-  });
+      expect(guards).toContain(JwtAuthGuard);
+    },
+  );
 
   it('returns the account response in the expected shape', async () => {
     const balances = [{ asset_type: 'native', balance: '42.0000000' }];
