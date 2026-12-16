@@ -4,8 +4,10 @@ import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { RevenueChart } from '@/components/RevenueChart';
-import { EscrowBalanceCard } from '@/components/EscrowBalanceCard';
 import { useEventAnalytics } from '@/hooks/useEventAnalytics';
+import { useAuth } from '@/contexts/AuthContext';
+import { apiGet, apiPost } from '@/lib/api-client';
+import { hasRole, ROLES } from '@/lib/auth/roles';
 
 interface OrganizerEvent {
   id: string;
@@ -67,33 +69,38 @@ export default function OrganizerDashboardPage() {
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [showCancelModal, setShowCancelModal] = useState(false);
 
-  const apiBase = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
+  const { user, isLoading: authLoading } = useAuth();
 
   const {
     totalRevenue,
     confirmedCount,
     refundedCount,
     revenueHistory,
-    escrowExpected,
-    escrowActual,
     isLoading: analyticsLoading,
     error: analyticsError,
     report,
   } = useEventAnalytics(selectedEvent?.id ?? null);
 
-  const fetchEvents = useCallback(async (token: string) => {
+  const fetchEvents = useCallback(async (organizerId: string) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${apiBase}/events?organizerId=me`, {
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-      });
-      if (!res.ok) throw new Error(`Failed to load events (${res.status})`);
-      const data = await res.json();
-      const list: OrganizerEvent[] = Array.isArray(data) ? data : data.items ?? data.events ?? [];
+      const { data } = await apiGet<{ data: any[] }>(
+        `/events?organizerId=${encodeURIComponent(organizerId)}&limit=100`,
+      );
+      // Sold counts only come with the event detail.
+      const list: OrganizerEvent[] = await Promise.all(
+        data.map(async (e) => {
+          const detail = await apiGet<any>(`/events/${e.id}`).catch(() => e);
+          return {
+            ...e,
+            date: e.startDate,
+            ticketsSold: detail.soldTickets ?? 0,
+            totalTickets: detail.maxAttendees ?? 0,
+            revenue: 0,
+          };
+        }),
+      );
       setEvents(list);
       if (list.length > 0) setSelectedEvent(list[0]);
     } catch (err: any) {
@@ -101,33 +108,25 @@ export default function OrganizerDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [apiBase]);
+  }, []);
 
   useEffect(() => {
-    const token = localStorage.getItem('lumentix_access_token');
-    const role = localStorage.getItem('lumentix_user_role');
-
-    if (!token) {
-      router.replace('/login');
+    if (authLoading) return;
+    if (!user) {
+      router.replace('/login?redirect=/organizer/dashboard');
       return;
     }
-    if (role && role !== 'organizer') {
+    if (!hasRole(user.role, ROLES.ORGANIZER, ROLES.ADMIN)) {
       router.replace('/');
       return;
     }
-    fetchEvents(token);
-  }, [fetchEvents, router]);
+    fetchEvents(user.id);
+  }, [authLoading, user, fetchEvents, router]);
 
   const handleCancelEvent = async () => {
     if (!selectedEvent) return;
-    const token = localStorage.getItem('lumentix_access_token');
-    if (!token) return;
     try {
-      const res = await fetch(`${apiBase}/events/${selectedEvent.id}/cancel`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error('Failed to cancel event');
+      await apiPost(`/events/${selectedEvent.id}/cancel`);
       setActionMessage('Event cancelled successfully.');
       setEvents((prev) =>
         prev.map((e) =>
@@ -166,11 +165,7 @@ export default function OrganizerDashboardPage() {
 
   const handleExportReport = async (format: 'csv' | 'pdf') => {
     if (!selectedEvent) return;
-    const token = localStorage.getItem('lumentix_access_token');
-    if (!token) return;
-    const response = await fetch(`${apiBase}/analytics/events/${selectedEvent.id}/revenue/report?format=${format}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const response = await fetch(`/api/proxy/analytics/events/${selectedEvent.id}/revenue/report?format=${format}`);
     if (!response.ok) {
       setActionMessage(`Error: Failed to export ${format.toUpperCase()} report`);
       return;
@@ -390,13 +385,6 @@ export default function OrganizerDashboardPage() {
                   </div>
                 </div>
               )}
-
-              {/* Escrow balance */}
-              <EscrowBalanceCard
-                expected={escrowExpected}
-                actual={escrowActual}
-                currency="XLM"
-              />
 
               {/* Quick actions */}
               <div className="rounded-xl border border-gray-700 bg-gray-800 p-5">

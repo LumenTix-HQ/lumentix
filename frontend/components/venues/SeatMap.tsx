@@ -3,7 +3,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Seat } from "@/types/event";
 import { announceCartUpdate, injectAriaLabels } from "@/lib/a11y";
-import { getAccessToken } from "@/lib/auth/auth";
 
 interface SeatMapProps {
   seats: Seat[];
@@ -16,7 +15,6 @@ interface SeatMapProps {
 
 const SEAT_SIZE = 36;
 const SEAT_GAP = 6;
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 
 export default function SeatMap(props: SeatMapProps) {
   const [liveSeats, setLiveSeats] = useState(props.seats);
@@ -30,11 +28,9 @@ export default function SeatMap(props: SeatMapProps) {
     const sectionId = props.seats[0]?.sectionId;
     if (!sectionId || !props.eventId) return;
     const refresh = async () => {
-      const token = getAccessToken();
       const response = await fetch(
-        `${API_URL}/events/${props.eventId}/venues/sections/${sectionId}/seats`,
+        `/api/proxy/events/${props.eventId}/venues/sections/${sectionId}/seats`,
         {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
           cache: "no-store",
         },
       );
@@ -143,11 +139,9 @@ function SeatMapCanvas({
   );
 
   async function reserveSeat(seatId: string, targetEventId: string): Promise<void> {
-    const token = getAccessToken();
     try {
-      await fetch(`${API_URL}/events/${targetEventId}/venues/seats/${seatId}/reserve`, {
+      await fetch(`/api/proxy/events/${targetEventId}/venues/seats/${seatId}/reserve`, {
         method: "POST",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
     } catch {
       // Best-effort hold; selection still proceeds for cart building.
@@ -155,11 +149,9 @@ function SeatMapCanvas({
   }
 
   async function releaseHeldSeat(seatId: string, targetEventId: string): Promise<void> {
-    const token = getAccessToken();
     try {
-      await fetch(`${API_URL}/events/${targetEventId}/venues/seats/${seatId}/release`, {
+      await fetch(`/api/proxy/events/${targetEventId}/venues/seats/${seatId}/release`, {
         method: "PUT",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
     } catch {
       // Best-effort release; expired holds are auto-released by the backend.

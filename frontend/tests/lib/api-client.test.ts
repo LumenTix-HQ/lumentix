@@ -254,3 +254,25 @@ describe('API Client (cookie + proxy auth model)', () => {
     });
   });
 });
+
+describe('single-flight refresh (#1775)', () => {
+  it('refreshes once for two parallel 401s', async () => {
+    let refreshed = false;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/auth/refresh') {
+        refreshed = true;
+        return { ok: true, status: 200 };
+      }
+      return refreshed
+        ? { ok: true, status: 200, json: async () => ({}) }
+        : { ok: false, status: 401 };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { apiGet: get } = await import('@/lib/api-client');
+
+    await Promise.all([get('/a'), get('/b')]);
+
+    expect(fetchMock.mock.calls.filter(([u]) => u === '/api/auth/refresh')).toHaveLength(1);
+    vi.unstubAllGlobals();
+  });
+});

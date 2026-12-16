@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { forwardedHeaders } from '@/lib/server/forwarded-headers';
 
 /**
  * Credential login route.
@@ -40,9 +41,11 @@ export async function POST(request: NextRequest) {
 
   const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
+  const headers = forwardedHeaders(request);
+  headers.set('Content-Type', 'application/json');
   const response = await fetch(`${apiUrl}/auth/login`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ email: body.email, password: body.password }),
   });
 

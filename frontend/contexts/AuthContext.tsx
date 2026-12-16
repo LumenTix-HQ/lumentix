@@ -4,7 +4,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { clearTokens } from '@/lib/auth/auth';
 import { normalizeRole, ROLES, type Role } from '@/lib/auth/roles';
-import { setApiAuthState } from '@/lib/api-client';
+import { setApiAuthState, refreshSession } from '@/lib/api-client';
 
 interface User {
   id: string;
@@ -40,7 +40,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // token out of localStorage.
     async function loadUser() {
       try {
-        const res = await fetch('/api/proxy/auth/me', { credentials: 'include' });
+        let res = await fetch('/api/proxy/auth/me', { credentials: 'include' });
+        if (res.status === 401 && (await refreshSession()) !== 'failed') {
+          res = await fetch('/api/proxy/auth/me', { credentials: 'include' });
+        }
         if (!res.ok) {
           if (!cancelled) setUser(null);
           return;
