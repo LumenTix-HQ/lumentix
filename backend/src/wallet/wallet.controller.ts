@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { WalletService } from './wallet.service';
 import { ChallengeRequestDto } from './dto/challenge-request.dto';
 import { VerifySignatureDto } from './dto/verify-signature.dto';
@@ -147,6 +148,9 @@ export class WalletController {
   // ── WalletConnect session management (#1533) ───────────────────────────
 
   @Post('walletconnect/initiate')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({
     summary: 'Initiate WalletConnect session',
     description:
@@ -155,12 +159,15 @@ export class WalletController {
   })
   @ApiResponse({ status: 201, description: 'Session initiated — sessionId and pairingTopic returned' })
   async initiateWalletConnectSession(
+    @Req() req: AuthenticatedRequest,
     @Body() dto: InitiateWalletConnectDto,
   ) {
-    return this.walletService.initiateWalletConnectSession(dto.publicKey);
+    return this.walletService.initiateWalletConnectSession(dto.publicKey, req.user.id);
   }
 
   @Post('walletconnect/approve')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @ApiOperation({
     summary: 'Approve WalletConnect session',
     description:
@@ -169,27 +176,34 @@ export class WalletController {
   @ApiResponse({ status: 201, description: 'Session approved' })
   @ApiResponse({ status: 400, description: 'Session expired, already approved, or topic mismatch' })
   async approveWalletSession(
+    @Req() req: AuthenticatedRequest,
     @Body() dto: ApproveWalletSessionDto,
   ) {
     return this.walletService.approveWalletConnectSession(
       dto.sessionId,
       dto.publicKey,
       dto.topic,
+      dto.signature,
+      req.user.id,
     );
   }
 
   @Post('walletconnect/disconnect')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @ApiOperation({
     summary: 'Disconnect WalletConnect session',
     description: 'Tear down an active WalletConnect session.',
   })
   @ApiResponse({ status: 201, description: 'Session disconnected' })
   async disconnectWalletSession(
+    @Req() req: AuthenticatedRequest,
     @Body() dto: DisconnectWalletDto,
   ) {
     return this.walletService.disconnectWalletConnectSession(
       dto.sessionId,
       dto.publicKey,
+      req.user.id,
     );
   }
 }

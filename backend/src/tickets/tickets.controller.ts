@@ -27,13 +27,36 @@ import { ConfirmTransferDto } from './dto/confirm-transfer.dto';
 import { TransferTicketDto } from './dto/transfer-ticket.dto';
 import { TicketEntity } from './entities/ticket.entity';
 import { TicketsService } from './tickets.service';
+import { SocialService } from '../social/social.service';
+import { Logger } from '@nestjs/common';
 
 @ApiTags('Tickets')
 @ApiBearerAuth()
 @Controller('tickets')
 @UseGuards(JwtAuthGuard)
 export class TicketsController {
-  constructor(private readonly ticketsService: TicketsService) {}
+  constructor(
+    private readonly ticketsService: TicketsService,
+    private readonly socialService: SocialService,
+  ) {}
+
+  private async issueAndConvertReferral(dto: IssueTicketDto) {
+    const issued = await this.ticketsService.issueTicket(dto.paymentId);
+    if (dto.referralCode) {
+      try {
+        await this.socialService.track_referral_conversion(issued.ownerId, {
+          referralCode: dto.referralCode,
+          ticketId: issued.ticket.id,
+        });
+      } catch (err) {
+        // A bad referral code must never fail a paid ticket.
+        new Logger(TicketsController.name).warn(
+          `Referral conversion skipped: ${(err as Error).message}`,
+        );
+      }
+    }
+    return issued;
+  }
 
   @Get('me')
   @ApiOperation({
@@ -91,7 +114,7 @@ export class TicketsController {
   @ApiResponse({ status: 400, description: 'Bad request' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   issue(@Body() dto: IssueTicketDto) {
-    return this.ticketsService.issueTicket(dto.paymentId);
+    return this.issueAndConvertReferral(dto);
   }
 
   @Get(':id/qr')

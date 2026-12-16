@@ -1,5 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { TicketEntity } from '../tickets/entities/ticket.entity';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SocialService } from './social.service';
@@ -11,6 +13,9 @@ import { Referral, ReferralStatus, RewardType } from './entities/referral.entity
 import { LoyaltyService } from '../loyalty/loyalty.service';
 
 describe('SocialService — Referral Incentive Program (#1536)', () => {
+  let ticketRepo: any;
+  let ticket: Record<string, unknown>;
+  let buyer: string;
   let service: SocialService;
   let referrals: Map<string, Referral>;
   let referralRepo: any;
@@ -59,6 +64,27 @@ describe('SocialService — Referral Incentive Program (#1536)', () => {
       get: jest.fn().mockReturnValue('https://lumentix.com'),
     };
 
+    buyer = 'user-friend-2';
+    ticket = {};
+    ticketRepo = {
+      findOne: jest.fn(({ where }) =>
+        Promise.resolve({
+          id: where.id,
+          ownerId: buyer,
+          status: 'valid',
+          eventId: 'event-fest-2026',
+          createdAt: new Date(Date.now() + 1000),
+          ...ticket,
+        }),
+      ),
+    };
+    referralRepo.update = jest.fn((where: any, set: any) => {
+      const row: any = referrals.get(where.id);
+      const matches = row && Object.entries(where).every(([k, v]) => row[k] === v);
+      if (matches) Object.assign(row, set);
+      return Promise.resolve({ affected: matches ? 1 : 0 });
+    });
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         SocialService,
@@ -81,6 +107,17 @@ describe('SocialService — Referral Incentive Program (#1536)', () => {
         {
           provide: getRepositoryToken(Referral),
           useValue: referralRepo,
+        },
+        {
+          provide: getRepositoryToken(TicketEntity),
+          useValue: ticketRepo,
+        },
+        {
+          provide: DataSource,
+          useValue: {
+            transaction: (work: (em: any) => unknown) =>
+              work({ update: (_e: unknown, where: any, set: any) => referralRepo.update(where, set) }),
+          },
         },
         {
           provide: LoyaltyService,
@@ -115,13 +152,10 @@ describe('SocialService — Referral Incentive Program (#1536)', () => {
       expect(referralRepo.save).toHaveBeenCalled();
     });
 
-    it('supports discount code reward type configuration', async () => {
-      const referral = await service.generate_referral_link('user-2', {
-        rewardType: RewardType.DISCOUNT_CODE,
-      });
-
-      expect(referral.rewardType).toBe(RewardType.DISCOUNT_CODE);
-      expect(referral.rewardValue).toBe(10); // 10% discount
+    it('rejects discount code rewards', async () => {
+      await expect(
+        service.generate_referral_link('user-2', { rewardType: RewardType.DISCOUNT_CODE }),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('rejects empty user ID', async () => {
@@ -180,6 +214,7 @@ describe('SocialService — Referral Incentive Program (#1536)', () => {
 
     it('rejects already converted referral codes', async () => {
       const generated = await service.generate_referral_link('user-1');
+      buyer = 'friend-1';
       await service.track_referral_conversion('friend-1', {
         referralCode: generated.code,
         ticketId: 'ticket-1',
@@ -207,21 +242,43 @@ describe('SocialService — Referral Incentive Program (#1536)', () => {
     });
   });
 
-  describe('issue_referral_reward', () => {
-    it('issues discount code when referral rewardType is DISCOUNT_CODE', async () => {
-      const generated = await service.generate_referral_link('user-discount', {
-        rewardType: RewardType.DISCOUNT_CODE,
+  describe('ticket verification', () => {
+    const attempt = async (overrides: Record<string, unknown>, eventId?: string) => {
+      const generated = await service.generate_referral_link('user-1', { eventId });
+      ticket = overrides;
+      return service.track_referral_conversion(buyer, {
+        referralCode: generated.code,
+        ticketId: 'ticket-1',
       });
+    };
 
+    it('rejects a foreign ticket', async () => {
+      await expect(attempt({ ownerId: 'someone-else' })).rejects.toThrow(/does not belong/);
+    });
+    it('rejects a refunded ticket', async () => {
+      await expect(attempt({ status: 'refunded' })).rejects.toThrow(/not valid/);
+    });
+    it('rejects an event mismatch', async () => {
+      await expect(attempt({}, 'another-event')).rejects.toThrow(/different event/);
+    });
+    it('rejects a missing ticket', async () => {
+      ticketRepo.findOne.mockResolvedValueOnce(null);
+      await expect(attempt({})).rejects.toThrow(NotFoundException);
+    });
+    it('rejects a reused ticket', async () => {
+      await attempt({});
+      await expect(attempt({})).rejects.toThrow(/already been used/);
+    });
+  });
+
+  describe('issue_referral_reward', () => {
+    it('leaves rewardIssued false when the loyalty write fails', async () => {
+      const generated = await service.generate_referral_link('user-id');
       generated.status = ReferralStatus.CONVERTED;
-      generated.refereeId = 'friend-id';
-      generated.ticketId = 'ticket-id';
       referrals.set(generated.id, generated);
+      loyaltyService.awardLoyaltyPoints.mockRejectedValueOnce(new Error('down'));
 
-      const result = await service.issue_referral_reward(generated.id);
-      expect(result.referral.rewardIssued).toBe(true);
-      expect(result.rewardDetails.type).toBe(RewardType.DISCOUNT_CODE);
-      expect(result.rewardDetails.discountCode).toMatch(/^REF-/);
+      await expect(service.issue_referral_reward(generated.id)).rejects.toThrow('down');
     });
 
     it('returns existing reward details if already issued (idempotent)', async () => {

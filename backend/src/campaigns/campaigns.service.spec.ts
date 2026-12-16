@@ -6,7 +6,9 @@ describe('CampaignsService A/B testing', () => {
   let campaignRepository: { findOne: jest.Mock; save: jest.Mock };
   let variantRepository: { find: jest.Mock; save: jest.Mock };
   let recipientRepository: { create: jest.Mock; save: jest.Mock };
-  let usersService: { findById: jest.Mock };
+  let eventRepository: { findOne: jest.Mock };
+  let ticketRepository: { find: jest.Mock };
+  let usersService: { find: jest.Mock };
   let mailerService: { queueEmail: jest.Mock };
 
   beforeEach(() => {
@@ -15,7 +17,8 @@ describe('CampaignsService A/B testing', () => {
       save: jest
         .fn()
         .mockImplementation((campaign) => Promise.resolve(campaign)),
-    };
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
+    } as any;
     variantRepository = {
       find: jest.fn(),
       save: jest.fn(),
@@ -24,15 +27,19 @@ describe('CampaignsService A/B testing', () => {
       create: jest.fn((recipient) => recipient),
       save: jest.fn().mockResolvedValue(undefined),
     };
-    usersService = { findById: jest.fn() };
+    eventRepository = { findOne: jest.fn() };
+    ticketRepository = { find: jest.fn().mockResolvedValue([]) };
+    usersService = { find: jest.fn().mockResolvedValue([]) };
     mailerService = { queueEmail: jest.fn().mockResolvedValue(undefined) };
 
     service = new CampaignsService(
       campaignRepository as any,
       variantRepository as any,
       recipientRepository as any,
-      usersService as any,
       mailerService as any,
+      eventRepository as any,
+      ticketRepository as any,
+      usersService as any,
     );
   });
 
@@ -57,7 +64,7 @@ describe('CampaignsService A/B testing', () => {
         'organizer-1',
       ),
     ).rejects.toThrow(BadRequestException);
-    expect(usersService.findById).not.toHaveBeenCalled();
+    expect(usersService.find).not.toHaveBeenCalled();
     expect(recipientRepository.save).not.toHaveBeenCalled();
   });
 
@@ -94,5 +101,45 @@ describe('CampaignsService A/B testing', () => {
     expect(result.winner.id).toBe('variant-b');
     expect(campaign.winningVariantId).toBe('variant-b');
     expect(campaign.status).toBe('completed');
+  });
+
+  describe('access control (#1766)', () => {
+    const draft = { id: 'c', organizerId: 'organizer-1', eventId: 'e', status: 'draft' };
+    const variants = [{ id: 'a' }, { id: 'b' }];
+
+    it('rejects a foreign reader', async () => {
+      campaignRepository.findOne.mockResolvedValue(draft);
+      await expect(
+        service.getCampaignForRequester('c', { id: 'intruder' }),
+      ).rejects.toThrow();
+    });
+
+    it('rejects a foreign event on create', async () => {
+      eventRepository.findOne.mockResolvedValue({ organizerId: 'someone-else' });
+      await expect(
+        service.createCampaign({ name: 'n', eventId: 'e' }, 'organizer-1'),
+      ).rejects.toThrow('do not own');
+    });
+
+    it('rejects a non-attendee recipient', async () => {
+      campaignRepository.findOne.mockResolvedValue(draft);
+      variantRepository.find.mockResolvedValue(variants);
+      await expect(
+        service.splitAudience('c', { recipientUserIds: ['u'] }, 'organizer-1'),
+      ).rejects.toThrow('valid ticket');
+      expect(mailerService.queueEmail).not.toHaveBeenCalled();
+    });
+
+    it('does not send twice', async () => {
+      campaignRepository.findOne.mockResolvedValue(draft);
+      variantRepository.find.mockResolvedValue(variants);
+      ticketRepository.find.mockResolvedValue([{ ownerId: 'u' }]);
+      usersService.find.mockResolvedValue([{ id: 'u', email: 'u@example.com' }]);
+      (campaignRepository as any).update.mockResolvedValue({ affected: 0 });
+      await expect(
+        service.splitAudience('c', { recipientUserIds: ['u'] }, 'organizer-1'),
+      ).rejects.toThrow('already been split');
+      expect(mailerService.queueEmail).not.toHaveBeenCalled();
+    });
   });
 });

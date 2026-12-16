@@ -19,6 +19,7 @@ import { AuditModule } from '../audit/audit.module';
 import { ResaleService } from './resale/resale.service';
 import { ResaleController } from './resale/resale.controller';
 import { ResaleMarketplaceController } from './resale/resale-marketplace.controller';
+import { SocialModule } from '../social/social.module';
 import { RedisModule } from '../redis/redis.module';
 import { ResaleTransaction } from './resale/resale-transaction.entity';
 import { DynamicQrService } from './dynamic-qr/dynamic-qr.service';
@@ -42,6 +43,7 @@ import { ResalePriceCeiling } from './resale/resale-price-ceiling.entity';
     AuditModule,
     // #861: provides CACHE_MANAGER for the marketplace listing cache.
     RedisModule,
+    SocialModule,
   ],
   providers: [
     TicketsService,
