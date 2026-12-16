@@ -5,14 +5,16 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
+import { Event } from '../events/entities/event.entity';
+import { TicketEntity } from '../tickets/entities/ticket.entity';
+import { User } from '../users/entities/user.entity';
 import { EmailCampaign } from './entities/email-campaign.entity';
 import { EmailCampaignVariant } from './entities/email-campaign-variant.entity';
 import { EmailCampaignRecipient } from './entities/email-campaign-recipient.entity';
 import { CreateCampaignDto } from './dto/create-campaign.dto';
 import { CreateAbTestVariantDto } from './dto/create-ab-test-variant.dto';
 import { SplitAudienceDto } from './dto/split-audience.dto';
-import { UsersService } from '../users/users.service';
 import { MailerService } from '../mailer/mailer.service';
 
 export interface AudienceSplitResult {
@@ -42,14 +44,25 @@ export class CampaignsService {
     private readonly variantRepository: Repository<EmailCampaignVariant>,
     @InjectRepository(EmailCampaignRecipient)
     private readonly recipientRepository: Repository<EmailCampaignRecipient>,
-    private readonly usersService: UsersService,
     private readonly mailerService: MailerService,
+    @InjectRepository(Event)
+    private readonly eventRepository: Repository<Event>,
+    @InjectRepository(TicketEntity)
+    private readonly ticketRepository: Repository<TicketEntity>,
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
   ) {}
 
   async createCampaign(dto: CreateCampaignDto, organizerId: string): Promise<EmailCampaign> {
+    const event = await this.eventRepository.findOne({ where: { id: dto.eventId } });
+    if (!event) throw new NotFoundException('Event not found');
+    if (event.organizerId !== organizerId) {
+      throw new ForbiddenException('You do not own this event');
+    }
+
     const campaign = this.campaignRepository.create({
       name: dto.name,
-      eventId: dto.eventId ?? null,
+      eventId: dto.eventId,
       organizerId,
       status: 'draft',
     });
@@ -87,6 +100,15 @@ export class CampaignsService {
 
   async listVariants(campaignId: string): Promise<EmailCampaignVariant[]> {
     return this.variantRepository.find({ where: { campaignId } });
+  }
+
+  async getCampaignForRequester(
+    campaignId: string,
+    requester: { id: string; role?: string },
+  ): Promise<EmailCampaign> {
+    const campaign = await this.getCampaignById(campaignId);
+    if (requester.role !== 'admin') this.assertOwner(campaign, requester.id);
+    return campaign;
   }
 
   async splitAudience(
@@ -130,15 +152,45 @@ export class CampaignsService {
       throw new BadRequestException('Variant weights must sum to a positive number');
     }
 
-    const users = await Promise.all(
-      dto.recipientUserIds.map((userId) => this.usersService.findById(userId)),
-    );
+    if (!campaign.eventId) {
+      throw new BadRequestException('Campaign has no event, so it has no audience');
+    }
+    const tickets = await this.ticketRepository.find({
+      where: {
+        eventId: campaign.eventId,
+        status: 'valid',
+        ownerId: In(dto.recipientUserIds),
+      },
+    });
+    const holders = new Set(tickets.map((t) => t.ownerId));
+    if (dto.recipientUserIds.some((id) => !holders.has(id))) {
+      throw new BadRequestException('Recipients must hold a valid ticket for this event');
+    }
+
+    const found = await this.userRepository.find({
+      where: { id: In(dto.recipientUserIds) },
+    });
+    const usersById = new Map(found.map((u) => [u.id, u]));
+    const users = dto.recipientUserIds.map((id) => {
+      const user = usersById.get(id);
+      if (!user) throw new NotFoundException(`User ${id} not found`);
+      return user;
+    });
 
     const cumulative: number[] = [];
     let runningTotal = 0;
     for (const w of weights) {
       runningTotal += w;
       cumulative.push(runningTotal);
+    }
+
+    // Claim the campaign before queuing mail so concurrent calls cannot double-send.
+    const claim = await this.campaignRepository.update(
+      { id: campaignId, status: 'draft' },
+      { status: 'testing' },
+    );
+    if (!claim.affected) {
+      throw new BadRequestException('Audience has already been split for this campaign');
     }
 
     const recipientCounts = new Map<string, number>(variants.map((v) => [v.id, 0]));
@@ -174,8 +226,6 @@ export class CampaignsService {
     }
     await this.variantRepository.save(variants);
 
-    campaign.status = 'testing';
-    await this.campaignRepository.save(campaign);
 
     return {
       campaignId,

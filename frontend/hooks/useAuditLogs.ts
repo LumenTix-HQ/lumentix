@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useCallback, useRef } from 'react';
-import { getAccessToken } from '@/lib/auth/auth';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
 const PROXY_BASE = '/api/proxy';
@@ -102,7 +101,6 @@ export function useAuditLogs(initialFilters: AuditLogFilters = {}): UseAuditLogs
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const token = getAccessToken();
     const qs = buildQueryString(active);
 
     setIsLoading(true);
@@ -113,7 +111,6 @@ export function useAuditLogs(initialFilters: AuditLogFilters = {}): UseAuditLogs
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         signal: controller.signal,
         cache: 'no-store',
@@ -172,15 +169,13 @@ export function useAuditLogs(initialFilters: AuditLogFilters = {}): UseAuditLogs
       delete exportFilters.page;
       delete exportFilters.limit;
 
-      const token = getAccessToken();
-      const qs = buildQueryString(exportFilters);
+        const qs = buildQueryString(exportFilters);
       const endpoint = format === 'json' ? 'export/json' : 'export';
 
       try {
         const res = await fetch(`${PROXY_BASE}/admin/audit/${endpoint}${qs}`, {
           method: 'GET',
           headers: {
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           cache: 'no-store',
         });

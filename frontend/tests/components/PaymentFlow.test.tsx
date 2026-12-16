@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+
+const apiPost = vi.fn();
+const payToEscrow = vi.fn();
+vi.mock('@/lib/api-client', () => ({ apiPost: (...a: unknown[]) => apiPost(...a) }));
+vi.mock('@/lib/stellar/escrow-payment', () => ({
+  payToEscrow: (...a: unknown[]) => payToEscrow(...a),
+}));
+vi.mock('@/components/TaxBreakdown', () => ({ default: () => null }));
 
 const wallet = {
   isConnected: false,
@@ -48,5 +56,34 @@ describe('PaymentFlow state machine', () => {
     paymentStatus.value = 'FAILED';
     render(<PaymentFlow eventId="e1" ticketPrice={0} currency="XLM" />);
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
+  });
+
+  it('creates an intent, pays escrow and confirms the hash', async () => {
+    Object.assign(wallet, {
+      isConnected: true,
+      publicKey: 'GSOURCE',
+      walletType: 'freighter',
+      network: 'testnet',
+    });
+    apiPost.mockResolvedValueOnce({
+      paymentId: 'p1',
+      memo: 'p1',
+      amount: 5,
+      currency: 'XLM',
+      escrowWallet: 'GESCROW',
+    });
+    apiPost.mockResolvedValue({});
+    payToEscrow.mockResolvedValue('hash123');
+
+    render(<PaymentFlow eventId="e1" ticketPrice={5} currency="XLM" />);
+    fireEvent.click(screen.getByRole('button', { name: /register/i }));
+
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/payments/confirm', { transactionHash: 'hash123' }),
+    );
+    expect(apiPost).toHaveBeenCalledWith('/payments/intent', { eventId: 'e1', currency: 'XLM' });
+    expect(payToEscrow).toHaveBeenCalledWith(
+      expect.objectContaining({ destination: 'GESCROW', amount: 5, reference: 'p1' }),
+    );
   });
 });

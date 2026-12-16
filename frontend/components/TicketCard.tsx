@@ -2,7 +2,6 @@
 
 import { useState, useCallback, useEffect } from "react";
 import QRModal from "./QRModal";
-import { getAccessToken } from "@/lib/auth/auth";
 
 export interface Ticket {
   id: string;
@@ -10,6 +9,10 @@ export interface Ticket {
   eventDate: string;
   status: "confirmed" | "cancelled" | "pending";
   qrUrl?: string;
+  registrationId?: string;
+  eventId?: string;
+  /** False when no ticket has been issued for the registration yet. */
+  hasTicket?: boolean;
 }
 
 interface ProvenanceTransfer {
@@ -78,11 +81,15 @@ export default function TicketCard({ ticket }: TicketCardProps) {
   const [provenance, setProvenance] = useState<ProvenanceTransfer[]>([]);
   const [provenanceLoading, setProvenanceLoading] = useState(true);
 
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
+  const apiUrl = "/api/proxy";
   const icsUrl = `${apiUrl}/tickets/${ticket.id}/ical`;
 
   useEffect(() => {
     let active = true;
+    if (ticket.hasTicket === false) {
+      setProvenanceLoading(false);
+      return;
+    }
     fetch(`${apiUrl}/tickets/${ticket.id}/provenance`)
       .then((response) => response.ok ? response.json() : Promise.reject())
       .then((data: { chain?: ProvenanceTransfer[] }) => {
@@ -95,16 +102,20 @@ export default function TicketCard({ ticket }: TicketCardProps) {
         if (active) setProvenanceLoading(false);
       });
     return () => { active = false; };
-  }, [apiUrl, ticket.id]);
+  }, [apiUrl, ticket.id, ticket.hasTicket]);
 
   const handleDownloadPdf = async () => {
     setDownloading(true);
     try {
-      const token = getAccessToken();
-      const response = await fetch(`${apiUrl}/tickets/${ticket.id}/pdf`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      const generated = await fetch(`${apiUrl}/pdf-tickets/${ticket.id}/generate`, {
+        method: "POST",
       });
+      if (!generated.ok) throw new Error("Failed to generate PDF");
+      const { pdfUrl } = (await generated.json()) as { pdfUrl: string };
 
+      const response = await fetch(
+        /^https?:/.test(pdfUrl) ? pdfUrl : `${apiUrl}/${pdfUrl.replace(/^\//, "")}`,
+      );
       if (!response.ok) {
         throw new Error("Failed to download PDF");
       }
@@ -128,10 +139,7 @@ export default function TicketCard({ ticket }: TicketCardProps) {
   const handleDownloadIcs = useCallback(async () => {
     setDownloadingIcs(true);
     try {
-      const token = getAccessToken();
-      const response = await fetch(icsUrl, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const response = await fetch(icsUrl);
 
       if (!response.ok) throw new Error("Failed to download .ics");
 

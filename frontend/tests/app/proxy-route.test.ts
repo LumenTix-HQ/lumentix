@@ -141,4 +141,31 @@ describe('api/proxy route', () => {
       'attachment; filename="report.csv"',
     );
   });
+
+  it.each([[['.', 'internal', 'health']], [['events', '..', 'internal']]])(
+    'rejects dot segments %j',
+    async (segments) => {
+      const res = await GET(
+        buildRequest('https://lumentix.test/api/proxy/x'),
+        paramsFor(segments),
+      );
+      expect(res.status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('forwards the client IP and allow-listed headers', async () => {
+    fetchMock.mockResolvedValue(new Response('{}'));
+    const request = buildRequest('https://lumentix.test/api/proxy/events');
+    request.headers.set('x-forwarded-for', '203.0.113.7');
+    request.headers.set('idempotency-key', 'k1');
+    request.headers.set('x-evil', 'nope');
+
+    await GET(request, paramsFor(['events']));
+
+    const sent = fetchMock.mock.calls[0][1].headers as Headers;
+    expect(sent.get('x-forwarded-for')).toBe('203.0.113.7');
+    expect(sent.get('idempotency-key')).toBe('k1');
+    expect(sent.get('x-evil')).toBeNull();
+  });
 });

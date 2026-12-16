@@ -17,7 +17,7 @@ interface MobileDrawerProps {
   navLinks: NavLink[];
   isAuthenticated?: boolean;
   user?: { email?: string | null; role?: string | null } | null;
-  onLogout?: () => void;
+  onLogout?: () => void | Promise<void>;
 }
 
 const MobileDrawer = ({ isOpen, onClose, navLinks, isAuthenticated, user, onLogout }: MobileDrawerProps) => {
@@ -159,7 +159,7 @@ const MobileDrawer = ({ isOpen, onClose, navLinks, isAuthenticated, user, onLogo
                 <p className="text-xs text-gray-500 capitalize">{user?.role}</p>
               </div>
               <button
-                onClick={() => { onLogout?.(); onClose(); }}
+                onClick={async () => { await onLogout?.(); onClose(); }}
                 className="w-full text-left px-4 py-2.5 text-sm text-red-400 hover:text-red-300 hover:bg-white/5 rounded-lg transition-colors"
               >
                 Sign out

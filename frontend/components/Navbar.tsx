@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useWallet } from "@/contexts/WalletContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { hasRole, ROLES } from "@/lib/auth/roles";
 import { NetworkSwitcher } from "@/components/NetworkSwitcher";
 import { WalletButton } from "@/components/WalletButton";
 import MobileDrawer from "@/components/MobileDrawer";
@@ -54,11 +55,12 @@ const Navbar = () => {
 
   const visibleLinks: NavLink[] = navLinkDefs
     .filter((link) => !link.requiresAuth || isAuthenticated)
+    .filter((link) => link.key !== "create" || hasRole(user?.role, ROLES.ORGANIZER, ROLES.ADMIN))
     .map((link) => ({ name: t(link.key), href: link.href, requiresAuth: link.requiresAuth }));
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
     setShowProfileDropdown(false);
+    await logout();
     router.push("/");
   };
 

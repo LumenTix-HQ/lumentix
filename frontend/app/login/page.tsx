@@ -7,11 +7,13 @@ import Link from 'next/link';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { safeRedirect } from '@/lib/auth/safe-redirect';
+import { useAuth } from '@/contexts/AuthContext';
 import { loginSchema, type LoginFormValues } from '@/lib/schemas/auth.schema';
 
 export default function LoginPage() {
   const t = useTranslations('Auth');
   const router = useRouter();
+  const { refreshUser } = useAuth();
   const searchParams = useSearchParams();
   // Only allow same-site relative redirects (no open redirect to //host or http://host).
   const requestedRedirect = searchParams.get('redirect');
@@ -40,6 +42,7 @@ export default function LoginPage() {
         throw new Error('Login failed. Please try again.');
       }
 
+      await refreshUser();
       router.push(safeRedirect(requestedRedirect, window.location.origin));
     } catch (err) {
       setServerError(err instanceof Error ? err.message : 'Login failed');

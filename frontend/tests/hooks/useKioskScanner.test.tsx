@@ -140,3 +140,18 @@ describe('useKioskScanner', () => {
   });
 
 });
+
+describe('useKioskScanner offline (#1780)', () => {
+  it('does not report a queued 202 as checked in', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('{"queued":true}', { status: 202, headers: { 'X-Lumentix-Queued': 'true' } }),
+      ),
+    );
+    const { result } = renderHook(() => useKioskScanner());
+    await act(() => result.current.submitScan('qr'));
+    expect(result.current.result?.outcome).toBe('error');
+    vi.unstubAllGlobals();
+  });
+});

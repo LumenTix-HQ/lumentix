@@ -38,8 +38,11 @@ export class CampaignsController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get a campaign by id' })
   @ApiResponse({ status: 200, description: 'Campaign returned' })
-  getById(@Param('id', ParseUUIDPipe) id: string) {
-    return this.campaignsService.getCampaignById(id);
+  getById(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.campaignsService.getCampaignForRequester(id, req.user);
   }
 
   @Post(':id/variants')
@@ -61,7 +64,11 @@ export class CampaignsController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'List a campaign\'s variants' })
   @ApiResponse({ status: 200, description: 'List of variants' })
-  listVariants(@Param('id', ParseUUIDPipe) id: string) {
+  async listVariants(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    await this.campaignsService.getCampaignForRequester(id, req.user);
     return this.campaignsService.listVariants(id);
   }
 

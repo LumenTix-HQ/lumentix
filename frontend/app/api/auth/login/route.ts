@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { forwardedHeaders } from '@/lib/server/forwarded-headers';
+import { maxAgeFromJwt } from '@/lib/auth/token';
 
 /**
  * Credential login route.
@@ -40,9 +42,11 @@ export async function POST(request: NextRequest) {
 
   const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
+  const headers = forwardedHeaders(request);
+  headers.set('Content-Type', 'application/json');
   const response = await fetch(`${apiUrl}/auth/login`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ email: body.email, password: body.password }),
   });
 
@@ -80,7 +84,7 @@ function setAuthCookies(
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: maxAgeFromJwt(accessToken, 60 * 60 * 24 * 7),
   });
   if (refreshToken) {
     response.cookies.set('lumentix_refresh_token', refreshToken, {
