@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import middleware, { config } from '@/middleware';
 
@@ -29,45 +29,45 @@ function buildRequest(pathname: string, token?: string): NextRequest {
 
 describe('middleware', () => {
   describe('authentication redirect', () => {
-    it('redirects to login when no token is present', () => {
-      const res = middleware(buildRequest('/create'));
+    it('redirects to login when no token is present', async () => {
+      const res = await middleware(buildRequest('/create'));
       const location = new URL(res.headers.get('location') as string);
 
       expect(res.status).toBe(307);
       expect(location.pathname).toBe('/login');
     });
 
-    it('preserves the requested path as the redirect param', () => {
-      const res = middleware(buildRequest('/my-tickets'));
+    it('preserves the requested path as the redirect param', async () => {
+      const res = await middleware(buildRequest('/my-tickets'));
       const location = new URL(res.headers.get('location') as string);
 
       expect(location.searchParams.get('redirect')).toBe('/my-tickets');
     });
 
-    it('redirects to login when the token is expired', () => {
-      const res = middleware(buildRequest('/profile', tokenFor('EVENT_GOER', -60)));
+    it('redirects to login when the token is expired', async () => {
+      const res = await middleware(buildRequest('/profile', tokenFor('EVENT_GOER', -60)));
       const location = new URL(res.headers.get('location') as string);
 
       expect(res.status).toBe(307);
       expect(location.pathname).toBe('/login');
     });
 
-    it('redirects to login when the token is malformed', () => {
-      const res = middleware(buildRequest('/profile', 'not-a-jwt'));
+    it('redirects to login when the token is malformed', async () => {
+      const res = await middleware(buildRequest('/profile', 'not-a-jwt'));
       const location = new URL(res.headers.get('location') as string);
 
       expect(location.pathname).toBe('/login');
     });
 
-    it('redirects to login when the token has no exp claim', () => {
-      const res = middleware(buildRequest('/profile', buildToken({ role: 'attendee' })));
+    it('redirects to login when the token has no exp claim', async () => {
+      const res = await middleware(buildRequest('/profile', buildToken({ role: 'attendee' })));
       const location = new URL(res.headers.get('location') as string);
 
       expect(location.pathname).toBe('/login');
     });
 
-    it('allows a valid token through to a non-role-guarded route', () => {
-      const res = middleware(buildRequest('/profile', tokenFor('EVENT_GOER')));
+    it('allows a valid token through to a non-role-guarded route', async () => {
+      const res = await middleware(buildRequest('/profile', tokenFor('EVENT_GOER')));
 
       expect(res.headers.get('location')).toBeNull();
       expect(res.headers.get('x-middleware-next')).toBe('1');
@@ -75,21 +75,21 @@ describe('middleware', () => {
   });
 
   describe('organizer role guard', () => {
-    it('allows an organizer through to /organizer', () => {
-      const res = middleware(buildRequest('/organizer/dashboard', tokenFor('ORGANIZER')));
+    it('allows an organizer through to /organizer', async () => {
+      const res = await middleware(buildRequest('/organizer/dashboard', tokenFor('ORGANIZER')));
 
       expect(res.headers.get('location')).toBeNull();
       expect(res.headers.get('x-middleware-next')).toBe('1');
     });
 
-    it('allows an admin through to /organizer', () => {
-      const res = middleware(buildRequest('/organizer/dashboard', tokenFor('ADMIN')));
+    it('allows an admin through to /organizer', async () => {
+      const res = await middleware(buildRequest('/organizer/dashboard', tokenFor('ADMIN')));
 
       expect(res.headers.get('x-middleware-next')).toBe('1');
     });
 
-    it('redirects a non-organizer away from /organizer', () => {
-      const res = middleware(buildRequest('/organizer/dashboard', tokenFor('EVENT_GOER')));
+    it('redirects a non-organizer away from /organizer', async () => {
+      const res = await middleware(buildRequest('/organizer/dashboard', tokenFor('EVENT_GOER')));
       const location = new URL(res.headers.get('location') as string);
 
       expect(res.status).toBe(307);
@@ -99,14 +99,14 @@ describe('middleware', () => {
   });
 
   describe('admin role guard', () => {
-    it('allows an admin through to /admin', () => {
-      const res = middleware(buildRequest('/admin/users', tokenFor('ADMIN')));
+    it('allows an admin through to /admin', async () => {
+      const res = await middleware(buildRequest('/admin/users', tokenFor('ADMIN')));
 
       expect(res.headers.get('x-middleware-next')).toBe('1');
     });
 
-    it('redirects an organizer away from /admin', () => {
-      const res = middleware(buildRequest('/admin/users', tokenFor('ORGANIZER')));
+    it('redirects an organizer away from /admin', async () => {
+      const res = await middleware(buildRequest('/admin/users', tokenFor('ORGANIZER')));
       const location = new URL(res.headers.get('location') as string);
 
       expect(location.pathname).toBe('/');
@@ -114,7 +114,7 @@ describe('middleware', () => {
   });
 
   describe('matcher coverage (#1622)', () => {
-    it('lists every auth-only and organizer-only route in the matcher', () => {
+    it('lists every auth-only and organizer-only route in the matcher', async () => {
       expect(config.matcher).toEqual(
         expect.arrayContaining([
           '/my-payments',
@@ -142,8 +142,8 @@ describe('middleware', () => {
 
     it.each([...authOnlyPaths, ...organizerOnlyPaths])(
       'redirects anonymous visitors from %s to login',
-      (pathname) => {
-        const res = middleware(buildRequest(pathname));
+      async (pathname) => {
+        const res = await middleware(buildRequest(pathname));
         const location = new URL(res.headers.get('location') as string);
 
         expect(res.status).toBe(307);
@@ -152,30 +152,56 @@ describe('middleware', () => {
       },
     );
 
-    it.each(authOnlyPaths)('allows a signed-in attendee through %s', (pathname) => {
-      const res = middleware(buildRequest(pathname, tokenFor('attendee')));
+    it.each(authOnlyPaths)('allows a signed-in attendee through %s', async (pathname) => {
+      const res = await middleware(buildRequest(pathname, tokenFor('attendee')));
 
       expect(res.headers.get('x-middleware-next')).toBe('1');
     });
 
-    it.each(organizerOnlyPaths)('allows an organizer through %s', (pathname) => {
-      const res = middleware(buildRequest(pathname, tokenFor('organizer')));
+    it.each(organizerOnlyPaths)('allows an organizer through %s', async (pathname) => {
+      const res = await middleware(buildRequest(pathname, tokenFor('organizer')));
 
       expect(res.headers.get('x-middleware-next')).toBe('1');
     });
 
-    it.each(organizerOnlyPaths)('allows an admin through %s', (pathname) => {
-      const res = middleware(buildRequest(pathname, tokenFor('admin')));
+    it.each(organizerOnlyPaths)('allows an admin through %s', async (pathname) => {
+      const res = await middleware(buildRequest(pathname, tokenFor('admin')));
 
       expect(res.headers.get('x-middleware-next')).toBe('1');
     });
 
-    it.each(organizerOnlyPaths)('redirects an attendee away from %s', (pathname) => {
-      const res = middleware(buildRequest(pathname, tokenFor('attendee')));
+    it.each(organizerOnlyPaths)('redirects an attendee away from %s', async (pathname) => {
+      const res = await middleware(buildRequest(pathname, tokenFor('attendee')));
       const location = new URL(res.headers.get('location') as string);
 
       expect(res.status).toBe(307);
       expect(location.pathname).toBe('/');
+    });
+  });
+
+  describe('silent refresh (#1782)', () => {
+    it('refreshes an expired session that has a refresh cookie', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({
+          ok: true,
+          json: async () => ({ access_token: tokenFor('EVENT_GOER'), refresh_token: 'r2' }),
+        }),
+      );
+      const req = buildRequest('/profile', tokenFor('EVENT_GOER', -60));
+      req.cookies.set('lumentix_refresh_token', 'r1');
+      const res = await middleware(req);
+
+      expect(res.headers.get('location')).toBeNull();
+      expect(res.cookies.get('lumentix_refresh_token')?.value).toBe('r2');
+      vi.unstubAllGlobals();
+    });
+
+    it('keeps the query string in the redirect param', async () => {
+      const res = await middleware(buildRequest('/my-tickets?paymentId=p1'));
+      const location = new URL(res.headers.get('location') as string);
+
+      expect(location.searchParams.get('redirect')).toBe('/my-tickets?paymentId=p1');
     });
   });
 });

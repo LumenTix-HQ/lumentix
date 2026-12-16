@@ -3,9 +3,8 @@
 import { useState, useCallback } from 'react';
 import { useWallet } from '@/contexts/WalletContext';
 import { SponsorTier } from '@/components/SponsorTierCard';
-import { signTransaction } from '@stellar/freighter-api';
-import { NetworkType } from '@/types/wallet';
-import { apiClient } from '@/lib/api-client';
+import { apiPost } from '@/lib/api-client';
+import { payToEscrow } from '@/lib/stellar/escrow-payment';
 
 export type ContributionStatus = 'idle' | 'initiating' | 'signing' | 'confirming' | 'confirmed' | 'failed';
 
@@ -15,21 +14,23 @@ export interface ContributionResult {
   contributionId?: string;
 }
 
+interface ContributionIntent {
+  contributionId: string;
+  escrowWallet: string;
+  amount: number;
+  currency: string;
+}
+
 export function useSponsorContribution(eventId: string) {
-  const { publicKey, network } = useWallet();
+  const { publicKey, walletType, network } = useWallet();
   const [status, setStatus] = useState<ContributionStatus>('idle');
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ContributionResult | null>(null);
 
   const contribute = useCallback(
-    async (tier: SponsorTier, amount: number, displayName?: string, logoUrl?: string) => {
-      if (!publicKey) {
+    async (tier: SponsorTier) => {
+      if (!publicKey || !walletType) {
         setError('Wallet not connected');
-        return;
-      }
-
-      if (amount < tier.minAmount) {
-        setError(`Minimum contribution is ${tier.minAmount} ${tier.currency ?? 'XLM'}`);
         return;
       }
 
@@ -37,60 +38,41 @@ export function useSponsorContribution(eventId: string) {
       setError(null);
       setResult(null);
 
+      let paidHash: string | undefined;
       try {
-        // Initiate sponsorship and get XDR to sign, through the shared
-        // api client so transient failures get the same retry/backoff and
-        // auth handling as the rest of the app.
-        const { xdr, contributionId } = await apiClient.initiateSponsorship(eventId, {
-          tierId: tier.id,
-          amount,
-          displayName: displayName || undefined,
-          logoUrl: logoUrl || undefined,
-          sponsorPublicKey: publicKey,
-        });
+        const intent = await apiPost<ContributionIntent>(
+          `/events/${eventId}/tiers/contribute/intent`,
+          { tierId: tier.id },
+        );
 
         setStatus('signing');
-
-        // Sign with Freighter
-        const networkPassphrase =
-          network === NetworkType.MAINNET
-            ? 'Public Global Stellar Network ; September 2015'
-            : 'Test SDF Network ; September 2015';
-
-        // freighter-api v6: `address` replaces `accountToSign` and the result
-        // is an object holding the signed XDR.
-        const signed = await signTransaction(xdr, {
-          networkPassphrase,
-          address: publicKey,
+        paidHash = await payToEscrow({
+          sourcePublicKey: publicKey,
+          walletType,
+          network,
+          destination: intent.escrowWallet,
+          amount: intent.amount,
+          currency: intent.currency,
+          reference: intent.contributionId,
         });
-        if (signed.error) {
-          throw new Error(
-            typeof signed.error === 'string'
-              ? signed.error
-              : (signed.error as { message?: string }).message ??
-                'Signing failed',
-          );
-        }
-        const signedXdr = signed.signedTxXdr;
 
         setStatus('confirming');
-
-        // Submit signed transaction
-        const confirmed = await apiClient.confirmSponsorship(contributionId, signedXdr);
-        setResult({ rank: confirmed.rank, transactionHash: confirmed.transactionHash, contributionId });
+        await apiPost(`/events/${eventId}/tiers/contribute/confirm`, { transactionHash: paidHash });
+        setResult({ transactionHash: paidHash, contributionId: intent.contributionId });
         setStatus('confirmed');
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Contribution failed';
-        // User-cancelled Freighter signing is not an error
-        if (msg.toLowerCase().includes('user declined') || msg.toLowerCase().includes('cancelled')) {
+        if (!paidHash && /user declined|cancelled/i.test(msg)) {
           setStatus('idle');
-        } else {
-          setError(msg);
-          setStatus('failed');
+          return;
         }
+        setError(
+          paidHash ? `Payment sent (${paidHash}) but not yet confirmed: ${msg}` : msg,
+        );
+        setStatus('failed');
       }
     },
-    [eventId, publicKey, network],
+    [eventId, publicKey, walletType, network],
   );
 
   const reset = useCallback(() => {

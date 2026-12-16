@@ -168,7 +168,20 @@ export class StellarService implements OnModuleDestroy {
     hash: string,
   ): Promise<Horizon.ServerApi.TransactionRecord> {
     this.logger.debug(`getTransaction: ${hash}`);
-    return this.server.transactions().transaction(hash).call();
+    const record = await this.server.transactions().transaction(hash).call();
+
+    // A UUID does not fit in a 28-byte text memo, so wallets send it as a
+    // hash memo (16 UUID bytes + 16 zero bytes). Decode it here so every
+    // caller sees the UUID string.
+    if (record.memo_type === 'hash' && record.memo) {
+      const hex = Buffer.from(record.memo, 'base64').toString('hex');
+      if (/^[0-9a-f]{32}0{32}$/.test(hex)) {
+        record.memo = hex
+          .slice(0, 32)
+          .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+      }
+    }
+    return record;
   }
 
   async getTransactionOperations(

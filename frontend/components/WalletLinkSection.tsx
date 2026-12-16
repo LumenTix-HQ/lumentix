@@ -1,14 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { apiClient } from '@/lib/api-client';
+import { apiPost } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { getNetworkPassphrase } from '@/lib/stellar/wallet-utils';
 import { NetworkType } from '@/types/wallet';
 
 interface WalletLinkSectionProps {
   linkedAddress: string | null;
-  onLinked: (address: string) => void;
+  onLinked: (address: string) => void | Promise<void>;
   onToast: (msg: string, type: 'success' | 'error') => void;
 }
 
@@ -45,9 +45,9 @@ export default function WalletLinkSection({
       const { address, error: addrErr } = await freighter.requestAccess();
       if (addrErr || !address) throw new Error('Could not access Freighter wallet');
 
-      const res = await apiClient.walletChallenge(address);
+      const res = await apiPost<{ message: string }>('/wallet/challenge', { publicKey: address });
       setPublicKey(address);
-      setChallenge(res.nonce);
+      setChallenge(res.message);
       setStep('awaiting-sign');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to fetch challenge');
@@ -62,25 +62,21 @@ export default function WalletLinkSection({
     try {
       const freighter = await import('@stellar/freighter-api');
 
-      // Sign the challenge nonce as a plain message. The backend verifies the
-      // signature over the raw nonce, so this is a message signature (not a
-      // transaction) — but it is still bound to the configured network.
-      const { signedMessage, signerAddress, error: signErr } = await freighter.signMessage(
-        challenge,
-        {
-          networkPassphrase: getNetworkPassphrase(NETWORK),
-          address: publicKey,
-        },
-      );
-      if (signErr) throw new Error(signErr?.message ?? 'Freighter signing failed');
-
-      const signature = typeof signedMessage === 'string' ? signedMessage : '';
-      const result = await apiClient.walletVerify({
-        nonce: challenge,
-        signature,
-        publicKey: signerAddress ?? publicKey,
+      // A message signature (not a transaction) over the server's challenge.
+      const { signedMessage, error: signErr } = await freighter.signMessage(challenge, {
+        networkPassphrase: getNetworkPassphrase(NETWORK),
+        address: publicKey,
       });
-      onLinked(result.walletAddress ?? publicKey);
+      if (signErr) throw new Error(signErr?.message ?? 'Freighter signing failed');
+      if (!signedMessage) throw new Error('Freighter returned no signature');
+
+      // The backend expects base64.
+      const signature =
+        typeof signedMessage === 'string'
+          ? signedMessage
+          : btoa(String.fromCharCode(...new Uint8Array(signedMessage)));
+      await apiPost('/wallet/verify', { publicKey, signature });
+      await onLinked(publicKey);
       onToast('Wallet linked successfully!', 'success');
       setStep('done');
       setChallenge(null);

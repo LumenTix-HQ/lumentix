@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { setOfflineUser } from '@/lib/pwa/offline-events';
 import { useRouter } from 'next/navigation';
 import { clearTokens } from '@/lib/auth/auth';
 import { normalizeRole, ROLES, type Role } from '@/lib/auth/roles';
@@ -70,6 +71,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // (see #1616: only authenticated sessions may be redirected on a 401).
   useEffect(() => {
     setApiAuthState(!!user);
+    if (user) setOfflineUser(user.id);
   }, [user]);
 
   const logout = async () => {

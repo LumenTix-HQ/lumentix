@@ -30,23 +30,6 @@ export interface SponsorEventSummary {
   sponsorTiers?: SponsorTier[];
 }
 
-export interface InitiateSponsorshipResult {
-  xdr: string;
-  contributionId: string;
-}
-
-export interface ConfirmSponsorshipResult {
-  rank?: number;
-  transactionHash?: string;
-}
-
-export interface InitiateSponsorshipInput {
-  tierId: string;
-  amount: number;
-  displayName?: string;
-  logoUrl?: string;
-  sponsorPublicKey: string;
-}
 import type {
   BuyResaleTicketDto,
   ListTicketForResaleDto,
@@ -316,21 +299,7 @@ export const apiClient = {
       body: JSON.stringify(body),
     }),
 
-  walletChallenge: (publicKey: string) =>
-    request<{ nonce: string; accountAddress: string }>("/auth/wallet-challenge", {
-      method: "POST",
-      body: JSON.stringify({ publicKey }),
-    }),
 
-  walletVerify: (body: { nonce: string; signature: string; publicKey: string }) =>
-    request<{
-      walletAddress?: string;
-      access_token?: string;
-      refresh_token?: string;
-    }>("/auth/wallet-verify", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
 
   getEvents: (params?: Record<string, string>) => {
     const qs = params ? "?" + new URLSearchParams(params).toString() : "";
@@ -481,16 +450,6 @@ export const apiClient = {
     }),
 
   getSponsorEvent: (id: string) => request<SponsorEventSummary>(`/events/${id}`),
-  initiateSponsorship: (eventId: string, body: InitiateSponsorshipInput) =>
-    request<InitiateSponsorshipResult>(`/events/${eventId}/sponsors`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  confirmSponsorship: (contributionId: string, signedXdr: string) =>
-    request<ConfirmSponsorshipResult>(`/sponsors/contributions/${contributionId}/confirm`, {
-      method: "POST",
-      body: JSON.stringify({ signedXdr }),
-    }),
   submitReview: (body: { eventId: string; ticketId: string; rating: number; comment?: string }) =>
     request<any>("/reviews", {
       method: "POST",
