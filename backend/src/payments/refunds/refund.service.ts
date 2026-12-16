@@ -722,16 +722,7 @@ export class RefundService {
     }
 
     if (startDate) {
-      // Cutoff: no refund if the event (or first event of a season pass) starts within REFUND_CUTOFF_HOURS
-      const cutoff = Number(process.env.REFUND_CUTOFF_HOURS ?? 24);
       const hoursToEvent = (new Date(startDate).getTime() - Date.now()) / 3_600_000;
-      if (hoursToEvent < cutoff) {
-        return {
-          eligible: false,
-          reason: `Too close to event start`,
-          refundAmount: 0,
-        };
-      }
 
       const proximityResult = this.refundCalculator.calculateRefundByEventProximity(
         hoursToEvent,

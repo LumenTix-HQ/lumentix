@@ -30,6 +30,7 @@ import {
   InsuranceClaimResultDto,
   InsuranceClaimEscalationDto,
 } from './dto/insurance-policy.dto';
+import { ActivatePolicyDto } from './dto/activate-policy.dto';
 import { ReviewInsuranceClaimDto } from './dto/review-insurance-claim.dto';
 
 @ApiTags('Insurance')
@@ -75,7 +76,7 @@ export class InsuranceController {
   activatePolicy(
     @Req() req: AuthenticatedRequest,
     @Param('policyId') policyId: string,
-    @Body() body: { transactionHash: string },
+    @Body() body: ActivatePolicyDto,
   ): Promise<InsurancePolicyDto> {
     return this.insuranceService.activatePolicy(
       req.user.id,
