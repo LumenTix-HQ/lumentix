@@ -13,7 +13,7 @@ describe('DynamicQrService', () => {
   beforeEach(() => {
     mockTicketRepo = {
       findOne: jest.fn(),
-      save: jest.fn().mockImplementation((ticket) => Promise.resolve(ticket)),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
     };
     mockConfig = {
       get: jest.fn().mockReturnValue(mockSecret),
@@ -26,8 +26,16 @@ describe('DynamicQrService', () => {
       expire: jest.fn().mockResolvedValue(1),
     };
 
-    service = new DynamicQrService(mockTicketRepo, mockConfig, mockRedis);
+    service = new DynamicQrService(
+      mockTicketRepo,
+      mockConfig,
+      mockRedis,
+      { findOne: jest.fn().mockResolvedValue({ organizerId: 'org-1' }) } as never,
+      { log: jest.fn() } as never,
+    );
   });
+
+  const admin = { id: 'a1', role: 'admin' };
 
   describe('validateTimeOtp', () => {
     const ticketId = 'ticket-uuid-123';
@@ -44,7 +52,7 @@ describe('DynamicQrService', () => {
       const counter = service.getCurrentCounter(now);
       const validOtp = service.generateOtp(counter, hmacSecret);
 
-      const result = await service.validateTimeOtp(ticketId, validOtp, now);
+      const result = await service.validateTimeOtp(ticketId, validOtp, admin);
 
       expect(result.valid).toBe(true);
       expect(result.message).toBe('OTP is valid');
@@ -59,9 +67,10 @@ describe('DynamicQrService', () => {
         'NX',
       );
 
-      // Verify ticket status transitioned to 'used'
-      expect(ticket.status).toBe('used');
-      expect(mockTicketRepo.save).toHaveBeenCalledWith(ticket);
+      expect(mockTicketRepo.update).toHaveBeenCalledWith(
+        { id: ticketId, status: 'valid' },
+        { status: 'used' },
+      );
     });
 
     it('rejects replay of the same OTP when SETNX indicates it was already consumed', async () => {
@@ -75,7 +84,7 @@ describe('DynamicQrService', () => {
       const counter = service.getCurrentCounter(now);
       const validOtp = service.generateOtp(counter, hmacSecret);
 
-      const result = await service.validateTimeOtp(ticketId, validOtp, now);
+      const result = await service.validateTimeOtp(ticketId, validOtp, admin);
 
       expect(result.valid).toBe(false);
       expect(result.message).toBe('OTP has already been used');
@@ -90,7 +99,7 @@ describe('DynamicQrService', () => {
       const counter = service.getCurrentCounter(now);
       const validOtp = service.generateOtp(counter, hmacSecret);
 
-      const result = await service.validateTimeOtp(ticketId, validOtp, now);
+      const result = await service.validateTimeOtp(ticketId, validOtp, admin);
 
       expect(result.valid).toBe(false);
       expect(result.message).toBe('Ticket has already been used');
@@ -102,7 +111,7 @@ describe('DynamicQrService', () => {
       const ticket = { id: ticketId, status: 'valid', ownerId: 'user-1' };
       mockTicketRepo.findOne.mockResolvedValue(ticket);
 
-      const result = await service.validateTimeOtp(ticketId, '000000');
+      const result = await service.validateTimeOtp(ticketId, '000000', admin);
 
       expect(result.valid).toBe(false);
       expect(result.message).toBe('Invalid or expired OTP');
@@ -114,16 +123,43 @@ describe('DynamicQrService', () => {
       mockRedis.get.mockResolvedValue('5'); // 5 failed attempts already
 
       await expect(
-        service.validateTimeOtp(ticketId, '123456', undefined, '192.168.1.10'),
+        service.validateTimeOtp(ticketId, '123456', admin, '192.168.1.10'),
       ).rejects.toThrow(BadRequestException);
     });
 
     it('throws NotFoundException when ticket does not exist', async () => {
       mockTicketRepo.findOne.mockResolvedValue(null);
 
-      await expect(service.validateTimeOtp('nonexistent', '123456')).rejects.toThrow(
+      await expect(service.validateTimeOtp('nonexistent', '123456', admin)).rejects.toThrow(
         NotFoundException,
       );
+    });
+  
+    it('refuses another organizer with 403', async () => {
+      mockTicketRepo.findOne.mockResolvedValue({ id: ticketId, status: 'valid' });
+      await expect(
+        service.validateTimeOtp(ticketId, '000000', { id: 'org-2', role: 'organizer' }),
+      ).rejects.toThrow('You cannot check in attendees for this event');
+    });
+
+    it('rejects an old OTP', async () => {
+      mockTicketRepo.findOne.mockResolvedValue({ id: ticketId, status: 'valid' });
+      const old = service.generateOtp(service.getCurrentCounter() - 10, hmacSecret);
+      const result = await service.validateTimeOtp(ticketId, old, admin);
+      expect(result.valid).toBe(false);
+    });
+
+    it('succeeds only once when validated concurrently', async () => {
+      mockTicketRepo.findOne.mockResolvedValue({ id: ticketId, status: 'valid' });
+      mockTicketRepo.update
+        .mockResolvedValueOnce({ affected: 1 })
+        .mockResolvedValue({ affected: 0 });
+      const otp = service.generateOtp(service.getCurrentCounter(), hmacSecret);
+      const results = await Promise.all([
+        service.validateTimeOtp(ticketId, otp, admin),
+        service.validateTimeOtp(ticketId, otp, admin),
+      ]);
+      expect(results.filter((r) => r.valid)).toHaveLength(1);
     });
   });
 });

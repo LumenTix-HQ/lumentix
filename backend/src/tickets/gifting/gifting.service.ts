@@ -135,6 +135,10 @@ export class GiftingService {
     if (ticket.status !== 'valid') {
       throw new BadRequestException('Only a valid ticket can be gifted');
     }
+    const giftedEvent = await this.eventRepo.findOne({ where: { id: ticket.eventId } });
+    if (giftedEvent && new Date(giftedEvent.startDate) <= new Date()) {
+      throw new BadRequestException('Cannot gift a ticket after the event has started');
+    }
     if (input.recipientId === senderId) {
       throw new BadRequestException('A ticket cannot be gifted to yourself');
     }

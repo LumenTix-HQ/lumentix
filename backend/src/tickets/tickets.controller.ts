@@ -25,6 +25,7 @@ import { BulkIssueTicketDto } from './dto/bulk-issue-ticket.dto';
 import { IssueTicketDto } from './dto/issue-ticket.dto';
 import { ConfirmTransferDto } from './dto/confirm-transfer.dto';
 import { TransferTicketDto } from './dto/transfer-ticket.dto';
+import { BatchTransferDto } from './dto/batch-transfer.dto';
 import { TicketEntity } from './entities/ticket.entity';
 import { TicketsService } from './tickets.service';
 import { SocialService } from '../social/social.service';
@@ -216,7 +217,7 @@ export class TicketsController {
     description: 'Allow a single wallet to transfer multiple tickets to different recipients in one transaction.',
   })
   batchTransfer(
-    @Body() body: { transfers: Array<{ ticketId: string; recipientUserId: string }> },
+    @Body() body: BatchTransferDto,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.ticketsService.batch_transfer_tickets(req.user.id, body.transfers);

@@ -2,6 +2,19 @@ import { Injectable, Inject, Logger } from '@nestjs/common';
 import Redis from 'ioredis';
 import { REDIS_CLIENT } from '../../common/redis/redis.provider';
 
+/** JSON has no Date type, so these are revived on the way out of the cache. */
+const DATE_KEYS = new Set([
+  'startDate',
+  'endDate',
+  'createdAt',
+  'updatedAt',
+  'deletedAt',
+  'cancelledAt',
+]);
+
+const reviveDates = (key: string, value: unknown) =>
+  DATE_KEYS.has(key) && typeof value === 'string' ? new Date(value) : value;
+
 @Injectable()
 export class EventCacheService {
   private readonly logger = new Logger(EventCacheService.name);
@@ -39,7 +52,7 @@ export class EventCacheService {
       const cached = await this.redis.get(key);
       if (cached) {
         this.logger.debug(`Cache hit for event ${eventId}`);
-        return JSON.parse(cached);
+        return JSON.parse(cached, reviveDates);
       }
       return null;
     } catch (error) {
