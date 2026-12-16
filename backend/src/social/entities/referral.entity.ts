@@ -61,6 +61,7 @@ export class Referral {
   @Column({ type: 'varchar', length: 64, nullable: true })
   discountCode: string | null;
 
+  @Index('UQ_social_referrals_ticketId', { unique: true, where: '"ticketId" IS NOT NULL' })
   @Column({ type: 'uuid', nullable: true })
   ticketId: string | null;
 
