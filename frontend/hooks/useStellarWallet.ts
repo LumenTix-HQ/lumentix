@@ -7,6 +7,8 @@ export function useStellarWallet() {
   const {
     isConnected,
     publicKey,
+    balance,
+    getBalance,
     isLoading,
     error,
     connect,
@@ -24,6 +26,8 @@ export function useStellarWallet() {
   return {
     isConnected,
     publicKey,
+    balance,
+    getBalance,
     isLoading,
     error,
     connectWallet,

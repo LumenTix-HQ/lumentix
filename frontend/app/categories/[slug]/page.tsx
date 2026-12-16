@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import EventCard from '@/components/events/EventCard';
+import { Event, EventAgeRestriction, EventCategory, EventStatus } from '@/types/event';
 
 // This data would come from an API in production
 const CATEGORIES = [
@@ -15,29 +16,43 @@ const CATEGORIES = [
 ];
 
 // Mock events data
-const MOCK_EVENTS = [
-  {
+const mockEvent = (
+  event: Pick<Event, 'id' | 'title' | 'description' | 'location' | 'startDate' | 'ticketPrice' | 'imageUrl' | 'category'>,
+): Event => ({
+  ...event,
+  endDate: event.startDate,
+  currency: 'USD',
+  organizerId: 'mock-organizer',
+  organizerName: 'LumenTix',
+  status: EventStatus.PUBLISHED,
+  ageRestriction: EventAgeRestriction.NONE,
+  totalTickets: 100,
+  soldTickets: 0,
+  createdAt: event.startDate,
+  updatedAt: event.startDate,
+});
+
+const MOCK_EVENTS: Event[] = [
+  mockEvent({
     id: '1',
     title: 'Tech Summit 2025',
     description: 'Annual technology conference',
-    date: '2025-09-15',
+    startDate: '2025-09-15',
     location: 'San Francisco, CA',
-    price: 299,
-    currency: 'USD',
-    image: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=400',
-    category: 'conference',
-  },
-  {
+    ticketPrice: 299,
+    imageUrl: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=400',
+    category: EventCategory.CONFERENCE,
+  }),
+  mockEvent({
     id: '2',
     title: 'Design Workshop',
     description: 'UI/UX design fundamentals',
-    date: '2025-08-20',
+    startDate: '2025-08-20',
     location: 'New York, NY',
-    price: 149,
-    currency: 'USD',
-    image: 'https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?w=400',
-    category: 'workshop',
-  },
+    ticketPrice: 149,
+    imageUrl: 'https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?w=400',
+    category: EventCategory.WORKSHOP,
+  }),
 ];
 
 // Revalidate every 5 minutes
@@ -60,7 +75,7 @@ export default async function CategoryPage({ params }: Props) {
     notFound();
   }
 
-  const events = MOCK_EVENTS.filter((e) => e.category === slug);
+  const events = MOCK_EVENTS.filter((e) => e.category.toLowerCase() === slug);
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-gray-50 to-white">
