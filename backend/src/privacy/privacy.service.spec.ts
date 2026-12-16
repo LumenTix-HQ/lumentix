@@ -203,4 +203,26 @@ describe('PrivacyService', () => {
       ).rejects.toThrow(BadRequestException);
     });
   });
+
+  describe('export secrets and immediate anonymization (#1767, #1768)', () => {
+    it('never exports credentials', async () => {
+      usersRepo.findOne.mockResolvedValue({
+        ...mockUser,
+        emailVerificationToken: 'tok',
+        mfaConfig: { enabled: true, method: 'totp', totpSecret: 'S', backupCodes: ['1'] },
+      });
+      const json = JSON.stringify(await service.exportUserData('user-123'));
+      for (const key of ['totpSecret', 'backupCodes', 'emailVerificationToken', 'passwordHash']) {
+        expect(json).not.toContain(key);
+      }
+    });
+
+    it('completes the request and anonymizes the email in one call', async () => {
+      const user: any = { ...mockUser };
+      usersRepo.findOne.mockResolvedValue(user);
+      const request = await service.requestDataDeletion('user-123', 'user-123');
+      expect(request.status).toBe('completed');
+      expect(user.email).toContain('@anonymized.local');
+    });
+  });
 });

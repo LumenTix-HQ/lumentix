@@ -1,4 +1,15 @@
-import { Controller, Get, Header, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Header,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { Roles, Role } from '../common/decorators/roles.decorator';
+import { RolesGuard } from '../common/guards/roles.guard';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { PrivacyService } from './privacy.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -53,11 +64,19 @@ export class PrivacyController {
     return this.privacyService.requestDataDeletion(req.user.id, req.user.id);
   }
 
-  @Post('anonymize')
-  @ApiOperation({ summary: 'Anonymize historical records for the current user', description: 'Scrubs personally identifying data from reviews and chat messages while preserving anonymized analytics. Requires a prior deletion request.' })
-  @ApiResponse({ status: 200, description: 'Historical records anonymized' })
-  @ApiResponse({ status: 400, description: 'No pending deletion request found' })
-  anonymize(@Req() req: AuthenticatedRequest) {
-    return this.privacyService.anonymizeHistoricalRecords(req.user.id, req.user.id);
+  @Get('deletion-requests')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN)
+  @ApiOperation({ summary: 'List pending deletion requests (admin)' })
+  listDeletionRequests() {
+    return this.privacyService.listPendingDeletionRequests();
+  }
+
+  @Post('deletion-requests/:id/process')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN)
+  @ApiOperation({ summary: 'Anonymize the account behind a pending request (admin)' })
+  processDeletionRequest(@Param('id', ParseUUIDPipe) id: string) {
+    return this.privacyService.processDeletionRequest(id);
   }
 }
