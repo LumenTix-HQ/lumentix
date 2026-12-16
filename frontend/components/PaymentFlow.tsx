@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useWallet } from '@/contexts/WalletContext';
+import { WalletType } from '@/types/wallet';
 import usePaymentStatus from '@/hooks/usePaymentStatus';
 import { useWalletBalance } from '@/hooks/useWalletBalance';
 import { InsufficientFundsWarning } from '@/components/payments/InsufficientFundsWarning';
@@ -119,7 +120,7 @@ export default function PaymentFlow({ eventId, ticketPrice, currency }: PaymentF
       setFlowState('connecting');
       announceCartUpdate('Connecting wallet…');
       try {
-        await connectWallet?.();
+        await connectWallet?.(WalletType.FREIGHTER);
       } catch {
         setError('Failed to connect wallet');
         setFlowState('idle');
