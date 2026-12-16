@@ -1,3 +1,4 @@
+import { PUBLIC_API_BASE } from '@/lib/api/public-base';
 import { NextResponse } from 'next/server';
 
 // ---------------------------------------------------------------------------
@@ -7,7 +8,7 @@ import { NextResponse } from 'next/server';
 // never empty.
 // ---------------------------------------------------------------------------
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
+const API_BASE = PUBLIC_API_BASE;
 
 // Revalidate the generated sitemap hourly (ISR).
 export const revalidate = 3600;

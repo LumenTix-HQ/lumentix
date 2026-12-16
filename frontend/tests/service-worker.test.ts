@@ -254,3 +254,21 @@ describe('offline event browsing aliases (#1549)', () => {
     expect(typeof self.queue_background_sync).toBe('function');
   });
 });
+
+describe('service worker write queue (#1780)', () => {
+  it.each(['/api/auth/login', '/api/proxy/tickets/verify-qr', '/api/proxy/payments/confirm'])(
+    'does not intercept or queue POST %s',
+    (path) => {
+      const { runFetch } = loadServiceWorker();
+      const { event } = runFetch(path, { method: 'POST' });
+      expect(event.respondWith).not.toHaveBeenCalled();
+    },
+  );
+
+  it('forgets the signed-in user and cached data on logout', async () => {
+    const { runMessage, caches } = loadServiceWorker();
+    await runMessage({ type: 'CLEAR_USER_CACHES' });
+    expect(caches.delete).toHaveBeenCalledWith('lumentix-user-v1');
+    expect(caches.delete).toHaveBeenCalledWith('lumentix-data-v1');
+  });
+});

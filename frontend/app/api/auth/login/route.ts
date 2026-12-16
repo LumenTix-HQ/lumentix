@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { forwardedHeaders } from '@/lib/server/forwarded-headers';
+import { maxAgeFromJwt } from '@/lib/auth/token';
 
 /**
  * Credential login route.
@@ -83,7 +84,7 @@ function setAuthCookies(
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: maxAgeFromJwt(accessToken, 60 * 60 * 24 * 7),
   });
   if (refreshToken) {
     response.cookies.set('lumentix_refresh_token', refreshToken, {

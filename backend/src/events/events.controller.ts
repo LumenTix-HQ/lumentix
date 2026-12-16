@@ -44,16 +44,17 @@ import { UpdateImageOrderDto } from './dto/update-image-order.dto';
 import { HistoricalAnalysisDto } from './dto/historical-analysis.dto';
 import { Roles, Role } from '../common/decorators/roles.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AuthenticatedRequest } from '../common/interfaces/authenticated-request.interface';
 import { TicketsService } from '../tickets/tickets.service';
-import { Event } from './entities/event.entity';
+import { Event, EventStatus } from './entities/event.entity';
+import { EventsAuthGuard, OptionalAuth } from './optional-auth.guard';
+import { NotFoundException } from '@nestjs/common';
 import { PaginationDto } from '../common/pagination/dto/pagination.dto';
 
 @ApiTags('Events')
 @ApiBearerAuth()
 @Controller('events')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(EventsAuthGuard, RolesGuard)
 @ApiResponse({ status: 401, description: 'Unauthorized' })
 @ApiResponse({ status: 403, description: 'Forbidden' })
 @ApiResponse({ status: 404, description: 'Resource not found' })
@@ -75,15 +76,22 @@ export class EventsController {
   }
 
   @Get()
+  @OptionalAuth()
   @ApiOperation({ summary: 'List events with pagination, filtering, and sorting' })
   @ApiResponse({ status: 200, description: 'Paginated events returned' })
   @ApiResponse({ status: 400, description: 'Invalid list query' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
-  list(@Query() filterDto: ListEventsDto) {
+  list(
+    @Query() filterDto: ListEventsDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    // Anonymous callers only ever see published events.
+    if (!req.user) filterDto.status = EventStatus.PUBLISHED;
     return this.eventsService.listEvents(filterDto);
   }
 
   @Get(':id')
+  @OptionalAuth()
   @ApiOperation({
     summary: 'Get an event by ID',
     description:
@@ -92,8 +100,15 @@ export class EventsController {
   @ApiParam({ name: 'id', description: 'Event UUID' })
   @ApiResponse({ status: 200, description: 'Event found', type: Event })
   @ApiResponse({ status: 404, description: 'Event not found' })
-  getById(@Param('id', ParseUUIDPipe) id: string) {
-    return this.eventsService.getEventById(id);
+  async getById(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    const event = await this.eventsService.getEventById(id);
+    if (!req.user && event.status === EventStatus.DRAFT) {
+      throw new NotFoundException('Event not found');
+    }
+    return event;
   }
 
   @Put(':id')

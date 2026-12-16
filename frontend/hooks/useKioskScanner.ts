@@ -71,7 +71,12 @@ export function useKioskScanner(eventId?: string) {
         const data = await response.json().catch(() => ({}));
 
         if (!mounted.current) return;
-        if (!response.ok) {
+        if (response.headers?.get('X-Lumentix-Queued')) {
+          setResult({
+            outcome: 'error',
+            message: 'Offline: this ticket was NOT verified. Reconnect and scan again.',
+          });
+        } else if (!response.ok) {
           setResult({
             outcome: 'error',
             message: data?.message ?? 'This ticket could not be verified.',

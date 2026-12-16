@@ -6,7 +6,7 @@ import { SponsorTierCard, SponsorTier } from '@/components/SponsorTierCard';
 import { useSponsorContribution } from '@/hooks/useSponsorContribution';
 import { useWallet } from '@/contexts/WalletContext';
 import { WalletType } from '@/types/wallet';
-import { apiClient } from '@/lib/api-client';
+import { apiClient, apiGet } from '@/lib/api-client';
 
 interface EventSummary {
   id: string;
@@ -26,20 +26,21 @@ export default function SponsorPage() {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedTier, setSelectedTier] = useState<SponsorTier | null>(null);
-  const [amount, setAmount] = useState('');
-  const [displayName, setDisplayName] = useState('');
-  const [logoUrl, setLogoUrl] = useState('');
-  const [amountError, setAmountError] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
-    apiClient
-      .getSponsorEvent(eventId)
-      .then((data) => {
-        // Sort tiers by minAmount ascending
-        const tiers: SponsorTier[] = (data.sponsorTiers ?? []).sort(
-          (a: SponsorTier, b: SponsorTier) => a.minAmount - b.minAmount,
-        );
+    Promise.all([apiClient.getSponsorEvent(eventId), apiGet<any>(`/events/${eventId}/tiers`)])
+      .then(([data, response]) => {
+        const tiers: SponsorTier[] = (Array.isArray(response) ? response : (response?.data ?? []))
+          .map((t: any) => ({
+            id: t.id,
+            name: t.name,
+            minAmount: Number(t.price),
+            maxContributors: t.maxSponsors,
+            benefits: t.benefits ? String(t.benefits).split('\n').filter(Boolean) : [],
+            currency: (data as { currency?: string }).currency,
+          }))
+          .sort((a: SponsorTier, b: SponsorTier) => a.minAmount - b.minAmount);
         setEvent({ ...data, sponsorTiers: tiers });
         setLoading(false);
       })
@@ -51,33 +52,16 @@ export default function SponsorPage() {
 
   const handleTierSelect = (tier: SponsorTier) => {
     setSelectedTier(tier);
-    setAmount(String(tier.minAmount));
-    setAmountError(null);
     reset();
-  };
-
-  const validateAmount = (): boolean => {
-    const n = parseFloat(amount);
-    if (isNaN(n) || n <= 0) {
-      setAmountError('Please enter a valid amount');
-      return false;
-    }
-    if (selectedTier && n < selectedTier.minAmount) {
-      setAmountError(`Minimum for this tier is ${selectedTier.minAmount} ${selectedTier.currency ?? 'XLM'}`);
-      return false;
-    }
-    setAmountError(null);
-    return true;
   };
 
   const handleContribute = async () => {
     if (!selectedTier) return;
-    if (!validateAmount()) return;
     if (!isConnected) {
       await connect(WalletType.FREIGHTER);
       return;
     }
-    await contribute(selectedTier, parseFloat(amount), displayName || undefined, logoUrl || undefined);
+    await contribute(selectedTier);
   };
 
   // ── Thank-you screen ───────────────────────────────────────────────────────
@@ -161,58 +145,11 @@ export default function SponsorPage() {
               <section aria-labelledby="form-heading">
                 <h2 id="form-heading" className="text-lg font-bold text-white mb-4">Contribution Details</h2>
                 <div className="rounded-2xl border border-white/10 bg-white/5 p-6 space-y-5">
-                  {/* Amount */}
-                  <div>
-                    <label htmlFor="amount" className="block text-sm font-medium text-gray-300 mb-1.5">
-                      Amount ({selectedTier?.currency ?? 'XLM'})
-                    </label>
-                    <input
-                      id="amount"
-                      type="number"
-                      min={selectedTier?.minAmount ?? 1}
-                      step="any"
-                      value={amount}
-                      onChange={(e) => { setAmount(e.target.value); setAmountError(null); }}
-                      aria-describedby={amountError ? 'amount-error' : undefined}
-                      aria-invalid={!!amountError}
-                      placeholder={selectedTier ? `Min ${selectedTier.minAmount}` : 'Select a tier first'}
-                      disabled={!selectedTier}
-                      className="w-full bg-white/10 border border-white/20 rounded-xl px-4 py-2.5 text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40"
-                    />
-                    {amountError && (
-                      <p id="amount-error" role="alert" className="mt-1 text-xs text-red-400">{amountError}</p>
-                    )}
-                  </div>
-
-                  {/* Display name */}
-                  <div>
-                    <label htmlFor="displayName" className="block text-sm font-medium text-gray-300 mb-1.5">
-                      Display Name <span className="text-gray-500">(optional)</span>
-                    </label>
-                    <input
-                      id="displayName"
-                      type="text"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Your name or company"
-                      className="w-full bg-white/10 border border-white/20 rounded-xl px-4 py-2.5 text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  {/* Logo URL */}
-                  <div>
-                    <label htmlFor="logoUrl" className="block text-sm font-medium text-gray-300 mb-1.5">
-                      Logo URL <span className="text-gray-500">(optional)</span>
-                    </label>
-                    <input
-                      id="logoUrl"
-                      type="url"
-                      value={logoUrl}
-                      onChange={(e) => setLogoUrl(e.target.value)}
-                      placeholder="https://example.com/logo.png"
-                      className="w-full bg-white/10 border border-white/20 rounded-xl px-4 py-2.5 text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
+                  <p className="text-sm text-gray-300">
+                    {selectedTier
+                      ? `Amount: ${selectedTier.minAmount} ${selectedTier.currency ?? 'XLM'}`
+                      : 'Select a tier to see its price.'}
+                  </p>
 
                   {/* Error */}
                   {error && (

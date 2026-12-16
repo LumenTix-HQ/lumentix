@@ -72,6 +72,11 @@ export function clearOfflineEventData(): void {
   controller()?.postMessage({ type: 'CLEAR_USER_CACHES' });
 }
 
+/** Tell the worker who is signed in, so queued writes stay with that user. */
+export function setOfflineUser(userId: string | null): void {
+  controller()?.postMessage({ type: 'SET_USER', userId });
+}
+
 /**
  * Build the endpoint list for a set of events, so a listing page can hand the
  * worker exactly the detail pages a user might open next.

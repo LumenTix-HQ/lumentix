@@ -5,7 +5,35 @@ const CACHE_NAME = 'lumentix-v3';
 // should not throw away a user's offline event data, and stale event data
 // should not survive a shell upgrade just because the shell did.
 const DATA_CACHE_NAME = 'lumentix-data-v1';
-const CURRENT_CACHES = [CACHE_NAME, DATA_CACHE_NAME];
+// Remembers who is signed in, so queued writes are tied to that user.
+const USER_CACHE_NAME = 'lumentix-user-v1';
+const USER_KEY = '/__sw_user';
+const CURRENT_CACHES = [CACHE_NAME, DATA_CACHE_NAME, USER_CACHE_NAME];
+
+// The only writes safe to replay later: idempotent updates of the user's own
+// settings. Never auth, payments, ticket verification or transfers.
+const QUEUEABLE_WRITES = [
+  { method: 'PATCH', path: /^\/api\/proxy\/users\/me(\/[a-z-]*preferences)?$/ },
+];
+
+function isQueueable(request) {
+  const { pathname } = new URL(request.url);
+  return QUEUEABLE_WRITES.some(
+    (rule) => rule.method === request.method && rule.path.test(pathname)
+  );
+}
+
+async function setCurrentUser(userId) {
+  const cache = await caches.open(USER_CACHE_NAME);
+  if (userId) await cache.put(USER_KEY, new Response(userId));
+  else await caches.delete(USER_CACHE_NAME);
+}
+
+async function getCurrentUser() {
+  const cache = await caches.open(USER_CACHE_NAME);
+  const stored = await cache.match(USER_KEY);
+  return stored ? stored.text() : null;
+}
 
 // App-shell assets worth precaching. Auth-gated routes (e.g. /my-tickets) are
 // deliberately excluded: middleware redirects anonymous requests to /login, so
@@ -230,6 +258,8 @@ function withStore(mode, fn) {
  * the user can simply repeat.
  */
 async function queueBackgroundSync(request) {
+  const userId = await getCurrentUser();
+  if (!userId) return false;
   const body = await request.clone().text();
   const headers = {};
   request.headers.forEach((value, key) => {
@@ -238,6 +268,7 @@ async function queueBackgroundSync(request) {
 
   await withStore('readwrite', (store) =>
     store.add({
+      userId,
       url: request.url,
       method: request.method,
       headers,
@@ -263,7 +294,13 @@ async function replayQueuedRequests() {
   const queued = await withStore('readonly', (store) => store.getAll());
   if (!queued || queued.length === 0) return;
 
+  const userId = await getCurrentUser();
   for (const entry of queued) {
+    // Never replay one user's write under another user's session.
+    if (!userId || entry.userId !== userId) {
+      await withStore('readwrite', (store) => store.delete(entry.id));
+      continue;
+    }
     try {
       const response = await fetch(entry.url, {
         method: entry.method,
@@ -300,6 +337,12 @@ self.addEventListener('sync', (event) => {
  */
 async function clearUserCaches() {
   await caches.delete(DATA_CACHE_NAME);
+  await caches.delete(USER_CACHE_NAME);
+  try {
+    await withStore('readwrite', (store) => store.clear());
+  } catch (err) {
+    // No IndexedDB means nothing was ever queued.
+  }
 }
 
 self.addEventListener('message', (event) => {
@@ -315,6 +358,9 @@ self.addEventListener('message', (event) => {
   }
   if (data.type === 'REPLAY_QUEUED_REQUESTS') {
     event.waitUntil(replayQueuedRequests());
+  }
+  if (data.type === 'SET_USER') {
+    event.waitUntil(setCurrentUser(data.userId));
   }
   if (data.type === 'CLEAR_USER_CACHES') {
     event.waitUntil(clearUserCaches());
@@ -340,10 +386,12 @@ self.addEventListener('fetch', (event) => {
 
   // A mutation that fails offline is queued rather than lost, and the caller
   // is told so explicitly (202) instead of being handed a generic failure.
+  // Every other write goes straight to the network and fails visibly offline.
   if (request.method !== 'GET') {
+    if (!isQueueable(request)) return;
     event.respondWith(
       fetch(request.clone()).catch(async () => {
-        await queueBackgroundSync(request);
+        if (!(await queueBackgroundSync(request))) return Response.error();
         return new Response(
           JSON.stringify({
             queued: true,

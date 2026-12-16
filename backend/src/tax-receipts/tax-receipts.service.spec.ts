@@ -209,4 +209,15 @@ describe('TaxReceiptsService (#1464)', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
+
+  describe('emailTaxReceipt ownership (#1769)', () => {
+    it("rejects another user's receipt", async () => {
+      jest
+        .spyOn((service as any).receiptRepo, 'findOne')
+        .mockResolvedValue({ id: 'r', userId: 'owner' } as any);
+      await expect(
+        service.emailTaxReceipt('r', undefined, undefined, 'intruder'),
+      ).rejects.toThrow('do not own');
+    });
+  });
 });

@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -273,13 +274,18 @@ export class WalletService {
    */
   async initiateWalletConnectSession(
     publicKey: string,
-  ): Promise<{ sessionId: string; pairingTopic: string }> {
+    userId: string,
+  ): Promise<{ sessionId: string; pairingTopic: string; message: string }> {
     this.validatePublicKeyFormat(publicKey);
 
     const sessionId = crypto.randomUUID();
     const pairingTopic = crypto.randomBytes(16).toString('hex');
 
+    const message = `Sign this message to approve WalletConnect session: ${crypto.randomBytes(32).toString('hex')}`;
+
     const sessionData = JSON.stringify({
+      userId,
+      message,
       publicKey,
       pairingTopic,
       status: 'pending',
@@ -296,7 +302,7 @@ export class WalletService {
 
     this.logger.log(`WalletConnect session initiated: ${sessionId} for ${publicKey}`);
 
-    return { sessionId, pairingTopic };
+    return { sessionId, pairingTopic, message };
   }
 
   /**
@@ -310,6 +316,8 @@ export class WalletService {
     sessionId: string,
     publicKey: string,
     topic: string,
+    signature: string,
+    userId: string,
   ): Promise<{ success: boolean; publicKey: string }> {
     const raw = await this.redis.get(`walletconnect:session:${sessionId}`);
     if (!raw) {
@@ -319,10 +327,16 @@ export class WalletService {
     }
 
     const session = JSON.parse(raw) as {
+      userId: string;
+      message: string;
       publicKey: string;
       pairingTopic: string;
       status: string;
     };
+
+    if (session.userId !== userId) {
+      throw new NotFoundException('WalletConnect session not found.');
+    }
 
     if (session.status !== 'pending') {
       throw new BadRequestException('WalletConnect session has already been approved or disconnected.');
@@ -332,7 +346,13 @@ export class WalletService {
       throw new BadRequestException('Pairing topic mismatch.');
     }
 
-    this.validatePublicKeyFormat(publicKey);
+    if (session.publicKey !== publicKey) {
+      throw new BadRequestException('Public key does not match the session.');
+    }
+
+    if (!signature || !verifySignature(publicKey, signature, session.message)) {
+      throw new UnauthorizedException('Invalid signature.');
+    }
 
     // Mark session as active, extend TTL to 30 minutes
     const updated = JSON.stringify({ ...session, status: 'active', publicKey });
@@ -351,14 +371,18 @@ export class WalletService {
   async disconnectWalletConnectSession(
     sessionId: string,
     publicKey: string,
+    userId: string,
   ): Promise<{ success: boolean }> {
     const raw = await this.redis.get(`walletconnect:session:${sessionId}`);
+    const session = raw
+      ? (JSON.parse(raw) as { userId: string; publicKey: string })
+      : null;
 
-    if (raw) {
-      const session = JSON.parse(raw) as { publicKey: string };
-      if (session.publicKey !== publicKey) {
-        throw new BadRequestException('Public key does not match the session.');
-      }
+    if (!session || session.userId !== userId) {
+      throw new NotFoundException('WalletConnect session not found.');
+    }
+    if (session.publicKey !== publicKey) {
+      throw new BadRequestException('Public key does not match the session.');
     }
 
     await this.redis.del(`walletconnect:session:${sessionId}`);
