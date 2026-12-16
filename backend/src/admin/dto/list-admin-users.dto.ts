@@ -14,7 +14,7 @@ export class ListAdminUsersDto extends PaginationDto {
   @ApiPropertyOptional({ enum: UserStatus, description: 'Filter by user status' })
   @IsOptional()
   @IsEnum(UserStatus)
-  status?: UserStatus;
+  status?: UserStatus = undefined;
 
   @ApiPropertyOptional({ description: 'Search by email (partial match)' })
   @IsOptional()

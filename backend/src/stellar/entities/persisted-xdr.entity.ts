@@ -27,7 +27,7 @@ export class PersistedXdr {
   @Column()
   networkPassphrase: string;
 
-  @Column({ nullable: true })
+  @Column({ type: 'varchar', nullable: true })
   transactionHash: string | null;
 
   @Column({ type: 'varchar', default: XdrStatus.PENDING })
@@ -43,7 +43,7 @@ export class PersistedXdr {
   @Column({ nullable: true, type: 'timestamptz' })
   nextRetryAt: Date | null;
 
-  @Column({ nullable: true })
+  @Column({ type: 'varchar', nullable: true })
   paymentId: string | null;
 
   @CreateDateColumn()

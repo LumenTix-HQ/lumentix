@@ -95,8 +95,8 @@ export class DynamicQrController {
     );
 
     return {
-      message: result.valid ? 'OTP is valid' : result.message,
       ...result,
+      message: result.valid ? 'OTP is valid' : result.message,
     };
   }
 
