@@ -6,10 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In, MoreThan } from 'typeorm';
+import { Repository, In } from 'typeorm';
 import { Cron, CronExpression } from '@nestjs/schedule';
 
-import { Achievement, AchievementCategory, AchievementTier } from './entities/achievement.entity';
+import {
+  Achievement,
+  AchievementCategory,
+} from './entities/achievement.entity';
 import { Badge } from './entities/badge.entity';
 import { UserBadge } from './entities/user-badge.entity';
 import { UserAchievement } from './entities/user-achievement.entity';
