@@ -132,13 +132,12 @@ describe('middleware', () => {
     const authOnlyPaths = [
       '/my-payments',
       '/reviews',
-      '/scheduling',
       '/gamification',
       '/insurance',
       '/resale',
     ];
 
-    const organizerOnlyPaths = ['/events/evt-1/analytics', '/venues/venue-1/capacity'];
+    const organizerOnlyPaths = ['/events/evt-1/analytics', '/venues/venue-1/capacity', '/scheduling'];
 
     it.each([...authOnlyPaths, ...organizerOnlyPaths])(
       'redirects anonymous visitors from %s to login',

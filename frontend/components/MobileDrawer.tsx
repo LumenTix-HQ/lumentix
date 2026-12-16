@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NetworkSwitcher } from "@/components/NetworkSwitcher";
@@ -22,6 +22,41 @@ interface MobileDrawerProps {
 
 const MobileDrawer = ({ isOpen, onClose, navLinks, isAuthenticated, user, onLogout }: MobileDrawerProps) => {
   const pathname = usePathname();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!isOpen || !panel) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const focusable = () =>
+      Array.from(panel.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), select, input'));
+    focusable()[0]?.focus();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const items = focusable();
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    panel.addEventListener("keydown", onKey);
+    return () => {
+      panel.removeEventListener("keydown", onKey);
+      opener?.focus();
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -36,6 +71,9 @@ const MobileDrawer = ({ isOpen, onClose, navLinks, isAuthenticated, user, onLogo
 
   const isActive = (href: string) => pathname.startsWith(href);
 
+  // Unmounted when closed, so nothing inside can be tabbed to or read.
+  if (!isOpen) return null;
+
   return (
     <>
       <div
@@ -46,12 +84,17 @@ const MobileDrawer = ({ isOpen, onClose, navLinks, isAuthenticated, user, onLogo
       />
 
       <div
+        ref={panelRef}
+        id="mobile-menu"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mobile-menu-title"
         className={`fixed top-0 right-0 z-50 h-full w-72 bg-[#060609] border-l border-white/10 shadow-2xl transform transition-transform duration-300 ease-in-out flex flex-col ${
           isOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
         <div className="flex items-center justify-between p-4 border-b border-white/10">
-          <span className="text-lg font-bold text-white">Menu</span>
+          <h2 id="mobile-menu-title" className="text-lg font-bold text-white">Menu</h2>
           <button
             onClick={onClose}
             className="p-2 text-gray-400 hover:text-white transition-colors"

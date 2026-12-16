@@ -27,6 +27,7 @@ export const config = {
 
 const ORGANIZER_ROUTE_PATTERNS = [
   /^\/organizer(?:\/|$)/,
+  /^\/scheduling(?:\/|$)/,
   /^\/events\/[^/]+\/analytics(?:\/|$)/,
   /^\/venues\/[^/]+\/capacity(?:\/|$)/,
 ];

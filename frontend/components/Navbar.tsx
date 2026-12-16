@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { useDismiss } from "@/hooks/useDismiss";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -43,15 +44,8 @@ const Navbar = () => {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setShowProfileDropdown(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+  const closeProfileDropdown = useCallback(() => setShowProfileDropdown(false), []);
+  useDismiss(dropdownRef, showProfileDropdown, closeProfileDropdown);
 
   const isActive = (href: string) => {
     if (href === "/") return pathname === href;
@@ -110,6 +104,9 @@ const Navbar = () => {
                 <div className="relative" ref={dropdownRef}>
                   <button
                     onClick={() => setShowProfileDropdown(!showProfileDropdown)}
+                    aria-haspopup="true"
+                    aria-expanded={showProfileDropdown}
+                    aria-controls="profile-menu"
                     className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium text-gray-300 hover:text-white hover:bg-white/10 transition-colors"
                   >
                     <div className="w-7 h-7 rounded-full bg-gradient-to-br from-purple-500 to-blue-500 flex items-center justify-center text-white text-xs font-bold">
@@ -121,7 +118,7 @@ const Navbar = () => {
                     </svg>
                   </button>
                   {showProfileDropdown && (
-                    <div className="absolute right-0 top-full mt-2 w-48 bg-[#0a0a0f] border border-white/10 rounded-xl shadow-xl overflow-hidden">
+                    <div id="profile-menu" className="absolute right-0 top-full mt-2 w-48 bg-[#0a0a0f] border border-white/10 rounded-xl shadow-xl overflow-hidden">
                       <div className="px-4 py-3 border-b border-white/10">
                         <p className="text-sm text-white font-medium truncate">{user?.email}</p>
                         <p className="text-xs text-gray-500 capitalize">{user?.role}</p>
@@ -191,6 +188,9 @@ const Navbar = () => {
                 onClick={() => setIsDrawerOpen(true)}
                 className="p-2 text-gray-400 hover:text-white transition-colors"
                 aria-label="Open menu"
+                aria-haspopup="dialog"
+                aria-expanded={isDrawerOpen}
+                aria-controls="mobile-menu"
               >
                 <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />

@@ -6,14 +6,13 @@ import EventCard from "@/components/events/EventCard";
 import EventCardSkeleton from "@/components/events/EventCardSkeleton";
 import SearchBar from "@/components/events/SearchBar";
 import FilterPanel from "@/components/events/FilterPanel";
+import { fetchEventsFromAPI, ITEMS_PER_PAGE } from "@/lib/events/fetch-events";
 import RecommendationStrip from "@/components/recommendations/RecommendationStrip";
 import ErrorState from "@/components/events/ErrorState";
 import EmptyState from "@/components/events/EmptyState";
 import { useDebounce } from "@/hooks/useDebounce";
 import { precacheEventData, eventDataUrls } from "@/lib/pwa/offline-events";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-const ITEMS_PER_PAGE = 12;
 
 const DEFAULT_FILTERS: EventFilters = {
 	search: "",
@@ -24,20 +23,6 @@ const DEFAULT_FILTERS: EventFilters = {
 	priceMax: "",
 	status: "",
 };
-
-async function fetchEventsFromAPI(filters: EventFilters, page: number): Promise<Event[]> {
-	const params = new URLSearchParams({
-		page: String(page),
-		limit: String(ITEMS_PER_PAGE),
-	});
-	if (filters.search) params.set("search", filters.search);
-	if (filters.categories?.length) params.set("categoryIds", filters.categories.join(","));
-	if (filters.status) params.set("status", filters.status);
-	const res = await fetch(`${API_BASE}/events?${params}`);
-	if (!res.ok) throw new Error("Failed to fetch events");
-	const data = await res.json();
-	return Array.isArray(data) ? data : (data.data ?? []);
-}
 
 export default function EventsPage() {
 	const [filters, setFilters] = useState<EventFilters>(DEFAULT_FILTERS);
