@@ -276,7 +276,8 @@ describe('AdaptiveBitrateService', () => {
       });
 
       expect(state.bufferingEventCount).toBe(2);
-      expect(state.currentTier).toBe('720p');
+      // The first stall re-selects 720p; the second forces one step lower.
+      expect(state.currentTier).toBe('480p');
       expect(state.lastSwitchReason).toBe('buffering');
     });
 
@@ -294,7 +295,8 @@ describe('AdaptiveBitrateService', () => {
       });
 
       expect(state.bufferingEventCount).toBe(1);
-      expect(state.currentTier).toBe('1080p');
+      // 6000 * 0.75 = 4500, which no longer clears 1080p with headroom.
+      expect(state.currentTier).toBe('720p');
     });
 
     it('never steps below the lowest tier', async () => {
