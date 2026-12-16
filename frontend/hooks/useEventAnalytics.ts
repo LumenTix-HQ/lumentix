@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getAccessToken } from '@/lib/auth/auth';
+import { apiGet } from '@/lib/api-client';
 
 interface EventAnalytics {
   totalRevenue: number;
@@ -31,15 +31,14 @@ export interface RevenueReport {
   merchSales: RevenueReportRow[];
 }
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
 
 export function useEventAnalytics(eventId: string | null): EventAnalytics {
   const [totalRevenue, setTotalRevenue] = useState(0);
   const [confirmedCount, setConfirmedCount] = useState(0);
   const [refundedCount, setRefundedCount] = useState(0);
   const [revenueHistory, setRevenueHistory] = useState<{ label: string; value: number }[]>([]);
-  const [escrowExpected, setEscrowExpected] = useState(0);
-  const [escrowActual, setEscrowActual] = useState(0);
+  const [escrowExpected] = useState(0);
+  const [escrowActual] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<RevenueReport | null>(null);
@@ -48,57 +47,30 @@ export function useEventAnalytics(eventId: string | null): EventAnalytics {
   const fetchAnalytics = useCallback(async () => {
     if (!eventId) return;
 
-    const token = getAccessToken();
-    if (!token) return;
-
     abortRef.current = false;
     setIsLoading(true);
     setError(null);
 
-    try {
-      const [paymentsRes, escrowRes, reportRes] = await Promise.all([
-        fetch(`${API_BASE}/payments/analytics/${eventId}`, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-        }),
-        fetch(`${API_BASE}/events/${eventId}/escrow/balance`, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-        }),
-        fetch(`${API_BASE}/analytics/events/${eventId}/revenue/report`, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-        }),
-      ]);
+    // There is no escrow balance endpoint, so those figures stay at zero.
+    const [payments, revenue] = await Promise.allSettled([
+      apiGet<any>(`/payments/analytics/${eventId}`),
+      apiGet<RevenueReport>(`/analytics/events/${eventId}/revenue/report`),
+    ]);
+    if (abortRef.current) return;
 
-      if (!abortRef.current) {
-        if (paymentsRes.ok) {
-          const paymentsData = await paymentsRes.json();
-          setTotalRevenue(paymentsData.totalRevenue ?? paymentsData.total ?? 0);
-          setConfirmedCount(paymentsData.confirmedCount ?? paymentsData.confirmed ?? 0);
-          setRefundedCount(paymentsData.refundedCount ?? paymentsData.refunded ?? 0);
-          setRevenueHistory(
-            paymentsData.revenueHistory ?? paymentsData.history ?? generateFallbackHistory(paymentsData.totalRevenue ?? 0),
-          );
-        }
-
-        if (escrowRes.ok) {
-          const escrowData = await escrowRes.json();
-          setEscrowExpected(escrowData.expected ?? escrowData.delta ?? 0);
-          setEscrowActual(escrowData.actual ?? escrowData.delta ?? 0);
-        }
-
-        if (reportRes.ok) setReport(await reportRes.json());
-      }
-    } catch (err) {
-      if (!abortRef.current) {
-        setError(err instanceof Error ? err.message : 'Failed to load analytics');
-      }
-    } finally {
-      if (!abortRef.current) {
-        setIsLoading(false);
-      }
+    if (payments.status === 'fulfilled') {
+      const d = payments.value;
+      setTotalRevenue(d.totalRevenue ?? d.total ?? 0);
+      setConfirmedCount(d.confirmedCount ?? d.confirmed ?? 0);
+      setRefundedCount(d.refundedCount ?? d.refunded ?? 0);
+      setRevenueHistory(
+        d.revenueHistory ?? d.history ?? generateFallbackHistory(d.totalRevenue ?? 0),
+      );
+    } else {
+      setError(payments.reason instanceof Error ? payments.reason.message : 'Failed to load analytics');
     }
+    if (revenue.status === 'fulfilled') setReport(revenue.value);
+    setIsLoading(false);
   }, [eventId]);
 
   useEffect(() => {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { maxAgeFromJwt } from '@/lib/auth/token';
+import { forwardedHeaders } from '@/lib/server/forwarded-headers';
+import { isTokenExpired, maxAgeFromJwt } from '@/lib/auth/token';
 
 export async function POST(request: NextRequest) {
   const refreshToken = request.cookies.get('lumentix_refresh_token')?.value;
@@ -8,11 +9,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ message: 'No refresh token' }, { status: 401 });
   }
 
+  // Only rotate an expired token; rotating twice reads as theft to the backend.
+  const accessToken = request.cookies.get('lumentix_access_token')?.value;
+  if (accessToken && !isTokenExpired(accessToken)) {
+    return NextResponse.json({ message: 'Token still valid' }, { status: 409 });
+  }
+
   const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
   const response = await fetch(`${apiUrl}/auth/refresh`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      ...Object.fromEntries(forwardedHeaders(request)),
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify({ refreshToken }),
   });
 
@@ -20,8 +30,11 @@ export async function POST(request: NextRequest) {
 
   if (!response.ok) {
     const res = NextResponse.json(data, { status: response.status });
-    res.cookies.set('lumentix_access_token', '', { maxAge: 0, path: '/' });
-    res.cookies.set('lumentix_refresh_token', '', { maxAge: 0, path: '/' });
+    // Only a rejected token ends the session, not a 429 or an outage.
+    if (response.status === 401 || response.status === 403) {
+      res.cookies.set('lumentix_access_token', '', { maxAge: 0, path: '/' });
+      res.cookies.set('lumentix_refresh_token', '', { maxAge: 0, path: '/' });
+    }
     return res;
   }
 

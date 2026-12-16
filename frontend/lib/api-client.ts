@@ -186,10 +186,34 @@ export async function fetchWithRetry(
   throw lastError instanceof Error ? lastError : new Error("Request failed");
 }
 
+type RefreshOutcome = "refreshed" | "still-valid" | "failed";
+
+let pendingRefresh: Promise<RefreshOutcome> | null = null;
+
+/** One refresh at a time per tab (and per browser where Web Locks exist). */
+export function refreshSession(): Promise<RefreshOutcome> {
+  if (!pendingRefresh) {
+    const run = async (): Promise<RefreshOutcome> => {
+      const res = await fetch("/api/auth/refresh", { method: "POST" });
+      if (res.ok) return "refreshed";
+      return res.status === 409 ? "still-valid" : "failed";
+    };
+    const locks = typeof navigator !== "undefined" ? (navigator as any).locks : undefined;
+    const started: Promise<RefreshOutcome> = locks
+      ? locks.request("lumentix-refresh", run)
+      : run();
+    pendingRefresh = started.finally(() => {
+      pendingRefresh = null;
+    });
+  }
+  return pendingRefresh;
+}
+
 async function request<T>(
   endpoint: string,
   options: RequestInit = {},
   isRetry = false,
+  sessionIsValid = false,
 ): Promise<T> {
   const path = endpoint.startsWith("/") ? endpoint.slice(1) : endpoint;
   const url = `${PROXY_BASE}/${path}`;
@@ -206,10 +230,14 @@ async function request<T>(
 
   if (res.status === 401) {
     if (!isRetry) {
-      const refreshRes = await fetch("/api/auth/refresh", { method: "POST" });
-      if (refreshRes.ok) {
-        return request<T>(endpoint, options, true);
+      const outcome = await refreshSession();
+      if (outcome !== "failed") {
+        // "still-valid": another request may already have rotated the token.
+        return request<T>(endpoint, options, true, outcome === "still-valid");
       }
+    }
+    if (sessionIsValid) {
+      throw new ApiProxyError(401, "Request not authorised.");
     }
 
     // Only an already-authenticated user had a session to expire. Anonymous

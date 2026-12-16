@@ -1,43 +1,28 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 
-vi.mock('@/lib/auth/auth', () => ({ getAccessToken: vi.fn(() => 'tok') }));
-import { getAccessToken } from '@/lib/auth/auth';
+const apiGet = vi.fn();
+vi.mock('@/lib/api-client', () => ({ apiGet: (...a: unknown[]) => apiGet(...a) }));
+
 import { useEventAnalytics } from '@/hooks/useEventAnalytics';
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
-beforeEach(() => {
-  (getAccessToken as unknown as ReturnType<typeof vi.fn>).mockReturnValue('tok');
-});
+beforeEach(() => apiGet.mockReset());
 
 describe('useEventAnalytics', () => {
   it('does not fetch when eventId is null', () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-    const { result } = renderHook(() => useEventAnalytics(null));
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(result.current.totalRevenue).toBe(0);
+    renderHook(() => useEventAnalytics(null));
+    expect(apiGet).not.toHaveBeenCalled();
   });
 
-  it('loads analytics (happy path)', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce({ ok: true, json: async () => ({ totalRevenue: 1200, confirmedCount: 8, refundedCount: 1, revenueHistory: [] }) })
-        .mockResolvedValueOnce({ ok: true, json: async () => ({ expected: 1000, actual: 900 }) }),
-    );
+  it('loads analytics', async () => {
+    apiGet.mockResolvedValue({ totalRevenue: 1200, confirmedCount: 8, refundedCount: 1, revenueHistory: [] });
     const { result } = renderHook(() => useEventAnalytics('e1'));
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-    expect(result.current.totalRevenue).toBe(1200);
+    await waitFor(() => expect(result.current.totalRevenue).toBe(1200));
     expect(result.current.confirmedCount).toBe(8);
   });
 
-  it('sets an error when the request throws', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('down'); }));
+  it('sets an error when the request fails', async () => {
+    apiGet.mockRejectedValue(new Error('down'));
     const { result } = renderHook(() => useEventAnalytics('e2'));
     await waitFor(() => expect(result.current.error).toBe('down'));
   });

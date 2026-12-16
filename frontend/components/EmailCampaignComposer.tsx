@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { apiClient } from '@/lib/api-client';
+import { apiPost } from '@/lib/api-client';
 import { sanitizeEmailHtml } from '@/lib/sanitize-email-html';
 import type { CreateEmailCampaignPayload, EmailCampaign } from '@/types/email-campaign';
 
@@ -35,7 +35,6 @@ export function EmailCampaignComposer({ events, onCreated, onCancel }: Props) {
     setError(null);
     setSubmitting(true);
 
-    const token = localStorage.getItem('lumentix_access_token') ?? '';
     const payload: CreateEmailCampaignPayload = {
       subject: subject.trim(),
       bodyHtml: bodyHtml.trim(),
@@ -44,7 +43,7 @@ export function EmailCampaignComposer({ events, onCreated, onCancel }: Props) {
     };
 
     try {
-      const created = await apiClient.createEmailCampaign(payload, token) as EmailCampaign;
+      const created = await apiPost<EmailCampaign>('/campaigns', payload);
       onCreated(created);
     } catch (err: any) {
       setError(err.message ?? 'Failed to create campaign.');

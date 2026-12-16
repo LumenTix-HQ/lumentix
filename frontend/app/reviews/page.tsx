@@ -2,14 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
+import { useAuth } from '@/contexts/AuthContext';
 import { EventReview, ReviewStatus, ReputationScore, PaginatedReviews } from '@/types/review';
 import { SentimentPanel } from '@/components/reviews/SentimentPanel';
-
-function getToken(): string {
-  return typeof window !== 'undefined'
-    ? localStorage.getItem('lumentix_access_token') ?? ''
-    : '';
-}
 
 // ── Star rating display ───────────────────────────────────────────────────────
 
@@ -333,20 +328,17 @@ function SentimentSection() {
 export default function ReviewsPage() {
   const [myReviews, setMyReviews] = useState<EventReview[]>([]);
   const [loading, setLoading] = useState(true);
-  const [token, setToken] = useState('');
-
-  useEffect(() => { setToken(getToken()); }, []);
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
 
   const loadMyReviews = useCallback(async () => {
-    const t = getToken();
-    if (!t) { setLoading(false); return; }
+    if (!isAuthenticated) { setLoading(false); return; }
     setLoading(true);
     try {
       const data = await apiClient.getMyReviews() as PaginatedReviews;
       setMyReviews(data.data ?? []);
     } catch { /* empty */ }
     finally { setLoading(false); }
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => { loadMyReviews(); }, [loadMyReviews]);
 
@@ -382,7 +374,7 @@ export default function ReviewsPage() {
           ))}
         </div>
 
-        {!token ? (
+        {!authLoading && !isAuthenticated ? (
           <div className="text-center py-16 text-gray-500">
             <div className="text-4xl mb-4">🔒</div>
             <p>Sign in to submit reviews and view your review history.</p>

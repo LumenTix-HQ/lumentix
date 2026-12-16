@@ -1,10 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getAccessToken } from '@/lib/auth/auth';
+import { apiGet } from '@/lib/api-client';
 import type { AttendeeRow } from '@/components/AttendeeTable';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
 const POLL_INTERVAL_MS = 30_000;
 const HIGHLIGHT_DURATION_MS = 3_000;
 
@@ -76,13 +75,6 @@ function normalize(reg: ApiRegistration): AttendeeRow {
   };
 }
 
-async function parseApiError(response: Response): Promise<string> {
-  const payload = await response.json().catch(() => null);
-  if (typeof payload?.message === 'string') return payload.message;
-  if (Array.isArray(payload?.message)) return payload.message.join(', ');
-  return `Request failed with status ${response.status}`;
-}
-
 interface UseAttendeesResult {
   rows: AttendeeRow[];
   filteredRows: AttendeeRow[];
@@ -125,24 +117,10 @@ export function useAttendees(eventId: string): UseAttendeesResult {
   }, [search]);
 
   const fetchRegistrations = useCallback(async () => {
-    const token = getAccessToken();
-    if (!token) {
-      setError('Organizer access token not found. Please log in.');
-      setIsLoading(false);
-      return;
-    }
-
     try {
-      const response = await fetch(
-        `${API_BASE_URL}/events/${eventId}/registrations?page=1&limit=200`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-        },
+      const payload = await apiGet<ApiPaginated<ApiRegistration> | ApiRegistration[]>(
+        `/events/${eventId}/registrations?page=1&limit=200`,
       );
-      if (!response.ok) throw new Error(await parseApiError(response));
-
-      const payload = (await response.json()) as ApiPaginated<ApiRegistration> | ApiRegistration[];
       const list = Array.isArray(payload) ? payload : payload.data ?? [];
       const next = list.map(normalize);
 

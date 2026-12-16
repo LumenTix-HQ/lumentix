@@ -1,58 +1,70 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { getAccessToken } from "@/lib/auth/auth";
 import TicketCard, { Ticket } from "@/components/TicketCard";
 import BatchTransferPanel from "@/components/BatchTransferPanel";
 import GiftTicketModal from "@/components/gifting/GiftTicketModal";
 import GiftUnwrapAnimation from "@/components/gifting/GiftUnwrapAnimation";
 import { useTicketGifting } from "@/hooks/useTicketGifting";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, apiGet, apiRequest } from "@/lib/api-client";
 
 type Tab = "upcoming" | "past" | "cancelled" | "refundable";
 
 interface Registration {
   id: string;
-  event: {
-    title: string;
-    startDate: string;
-  };
-  status: "confirmed" | "cancelled" | "pending";
-  qrUrl?: string;
-  refundEligibleUntil?: string;
-  refundAmount?: number;
-  currency?: string;
+  eventId: string;
+  ticketId: string | null;
+  status: "confirmed" | "cancelled" | "pending" | "waitlisted";
+  event: { title: string; startDate: string };
 }
+
+const REFUND_CUTOFF_MS = 24 * 60 * 60 * 1000;
 
 function toTicket(reg: Registration): Ticket {
   return {
-    id: reg.id,
+    id: reg.ticketId ?? reg.id,
+    registrationId: reg.id,
+    eventId: reg.eventId,
+    hasTicket: !!reg.ticketId,
     eventTitle: reg.event.title,
     eventDate: reg.event.startDate,
-    status: reg.status,
-    qrUrl: reg.qrUrl,
+    status: reg.status === "waitlisted" ? "pending" : reg.status,
   };
 }
 
-function groupTickets(tickets: Ticket[], registrations: Registration[]): Record<Tab, Ticket[]> {
-  const now = new Date();
-
-  const refundableIds = new Set(
-    registrations
-      .filter((r) => r.refundEligibleUntil && new Date(r.refundEligibleUntil) > now && r.status === "confirmed")
-      .map((r) => r.id)
+/** Reads the paginated registrations and joins each one with its event. */
+async function loadRegistrations(): Promise<Registration[]> {
+  const { data } = await apiGet<{ data: Omit<Registration, "event">[] }>(
+    "/users/me/registrations?limit=100",
   );
+  const events = new Map<string, Registration["event"]>();
+  await Promise.all(
+    Array.from(new Set(data.map((r) => r.eventId))).map(async (id) => {
+      try {
+        events.set(id, await apiGet<Registration["event"]>(`/events/${id}`));
+      } catch {
+        // The registration is still listed without its event details.
+      }
+    }),
+  );
+  return data.map((r) => ({
+    ...r,
+    event: events.get(r.eventId) ?? { title: "Event unavailable", startDate: "" },
+  }));
+}
+
+function groupTickets(tickets: Ticket[]): Record<Tab, Ticket[]> {
+  const now = Date.now();
+  const starts = (t: Ticket) => new Date(t.eventDate).getTime();
+  const active = tickets.filter((t) => t.status !== "cancelled");
 
   return {
-    upcoming: tickets.filter(
-      (t) => t.status !== "cancelled" && new Date(t.eventDate) >= now && !refundableIds.has(t.id)
-    ),
-    past: tickets.filter(
-      (t) => t.status !== "cancelled" && new Date(t.eventDate) < now
-    ),
+    upcoming: active.filter((t) => !(starts(t) < now)),
+    past: active.filter((t) => starts(t) < now),
     cancelled: tickets.filter((t) => t.status === "cancelled"),
-    refundable: tickets.filter((t) => refundableIds.has(t.id)),
+    refundable: active.filter(
+      (t) => t.status === "confirmed" && starts(t) - now > REFUND_CUTOFF_MS,
+    ),
   };
 }
 
@@ -64,9 +76,7 @@ const TAB_LABELS: Record<Tab, string> = {
 };
 
 export default function MyTicketsPage() {
-  const router = useRouter();
   const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [registrations, setRegistrations] = useState<Registration[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("upcoming");
@@ -81,54 +91,36 @@ export default function MyTicketsPage() {
 
   const gifting = useTicketGifting();
 
-  useEffect(() => {
-    const token = getAccessToken();
-    if (!token) {
-      router.push("/login?redirect=/my-tickets");
-      return;
-    }
-
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
-
-    fetch(`${apiUrl}/users/me/registrations`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error(`Request failed: ${res.status}`);
-        return res.json();
-      })
-      .then((data: Registration[]) => {
-        setRegistrations(data);
-        setTickets(data.map(toTicket));
-      })
-      .catch(() => {
-        setError("Failed to load your tickets. Please try again.");
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, [router]);
-
-  const handleRefund = async (registrationId: string) => {
-    const token = getAccessToken();
-    if (!token) return;
-
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
-
-    setRefundingId(registrationId);
+  const refresh = async () => {
     try {
-      const res = await fetch(`${apiUrl}/registrations/${registrationId}/refund`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error("Refund request failed");
-      setRefundSuccess("Refund request submitted successfully.");
-      setRegistrations((prev) =>
-        prev.map((r) => (r.id === registrationId ? { ...r, status: "cancelled" as const, refundEligibleUntil: undefined } : r))
-      );
-      setTickets((prev) => prev.map((t) => (t.id === registrationId ? { ...t, status: "cancelled" as const } : t)));
+      setTickets((await loadRegistrations()).map(toTicket));
+      setError(null);
     } catch {
-      setError("Failed to process refund. Please try again.");
+      setError("Failed to load your tickets. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const handleRefund = async (ticketId: string) => {
+    const ticket = tickets.find((t) => t.id === ticketId);
+    if (!ticket) return;
+
+    setRefundingId(ticketId);
+    try {
+      // Cancels the registration and refunds it when still eligible.
+      await apiRequest(
+        `/events/${ticket.eventId}/registrations/${ticket.registrationId}`,
+        { method: "DELETE" },
+      );
+      setRefundSuccess("Registration cancelled and refund requested.");
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to process refund. Please try again.");
     } finally {
       setRefundingId(null);
     }
@@ -159,7 +151,7 @@ export default function MyTicketsPage() {
     }
   };
 
-  const grouped = groupTickets(tickets, registrations);
+  const grouped = groupTickets(tickets);
   const tabTickets = grouped[activeTab];
   const transferable = grouped.upcoming;
 

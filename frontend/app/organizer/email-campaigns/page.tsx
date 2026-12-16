@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { apiClient } from '@/lib/api-client';
+import { apiGet, apiPost } from '@/lib/api-client';
+import { useAuth } from '@/contexts/AuthContext';
+import { hasRole, ROLES } from '@/lib/auth/roles';
 import { EmailCampaignComposer } from '@/components/EmailCampaignComposer';
 import { EmailCampaignCard } from '@/components/EmailCampaignCard';
 import type { EmailCampaign, EmailCampaignAnalytics } from '@/types/email-campaign';
@@ -51,26 +53,25 @@ export default function EmailCampaignsPage() {
   const [sendTarget, setSendTarget] = useState<EmailCampaign | null>(null);
   const [statusFilter, setStatusFilter] = useState('all');
 
-  const apiBase = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
+  const { user, isLoading: authLoading } = useAuth();
 
   const notify = (msg: string, type: 'ok' | 'err' = 'ok') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 4000);
   };
 
-  const loadData = useCallback(async (token: string) => {
+  const loadData = useCallback(async (organizerId: string) => {
     setLoading(true);
     setError(null);
     try {
       const [campaignList, evRes] = await Promise.all([
-        apiClient.listEmailCampaigns(token) as Promise<EmailCampaign[]>,
-        fetch(`${apiBase}/events?organizerId=me`, { headers: { Authorization: `Bearer ${token}` } }),
+        // The backend has no campaign list route yet; show none rather than fail.
+        apiGet<EmailCampaign[]>('/campaigns').catch(() => [] as EmailCampaign[]),
+        apiGet<{ data: any[] }>(`/events?organizerId=${encodeURIComponent(organizerId)}&limit=100`),
       ]);
-      const evData = evRes.ok ? await evRes.json() : [];
-      const evList: any[] = Array.isArray(evData) ? evData : evData.items ?? evData.events ?? [];
 
       setCampaigns(campaignList);
-      setEvents(evList.map((e: any) => ({ id: e.id, title: e.title ?? e.name ?? e.id })));
+      setEvents(evRes.data.map((e: any) => ({ id: e.id, title: e.title ?? e.id })));
 
       // Fetch analytics for sent campaigns in parallel
       const analyticsMap: Record<string, EmailCampaignAnalytics> = {};
@@ -79,7 +80,7 @@ export default function EmailCampaignsPage() {
           .filter(c => c.status === 'sent')
           .map(async c => {
             try {
-              analyticsMap[c.id] = await apiClient.getEmailCampaignAnalytics(c.id, token) as EmailCampaignAnalytics;
+              analyticsMap[c.id] = await apiGet<EmailCampaignAnalytics>(`/campaigns/${c.id}/analytics`);
             } catch { /* not yet available */ }
           }),
       );
@@ -89,15 +90,14 @@ export default function EmailCampaignsPage() {
     } finally {
       setLoading(false);
     }
-  }, [apiBase]);
+  }, []);
 
   useEffect(() => {
-    const token = localStorage.getItem('lumentix_access_token');
-    const role = localStorage.getItem('lumentix_user_role');
-    if (!token) { router.replace('/login'); return; }
-    if (role && role !== 'organizer') { router.replace('/'); return; }
-    loadData(token);
-  }, [loadData, router]);
+    if (authLoading) return;
+    if (!user) { router.replace('/login?redirect=/organizer/email-campaigns'); return; }
+    if (!hasRole(user.role, ROLES.ORGANIZER, ROLES.ADMIN)) { router.replace('/'); return; }
+    loadData(user.id);
+  }, [authLoading, user, loadData, router]);
 
   const handleCreated = (campaign: EmailCampaign) => {
     setCampaigns(prev => [campaign, ...prev]);
@@ -107,9 +107,8 @@ export default function EmailCampaignsPage() {
 
   const handleSendConfirm = async () => {
     if (!sendTarget) return;
-    const token = localStorage.getItem('lumentix_access_token') ?? '';
     try {
-      const updated = await apiClient.sendMarketingEmails(sendTarget.id, token) as EmailCampaign;
+      const updated = await apiPost<EmailCampaign>(`/campaigns/${sendTarget.id}/send`);
       setCampaigns(prev => prev.map(c => c.id === updated.id ? updated : c));
       notify(`"${updated.subject}" sent to ${updated.recipientCount.toLocaleString()} recipients!`);
     } catch (err: any) {

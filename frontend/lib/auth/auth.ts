@@ -14,11 +14,3 @@ export async function clearTokens(): Promise<void> {
     clearOfflineEventData();
   }
 }
-
-export function getAccessToken(): string | null {
-  return null;
-}
-
-export function getRefreshToken(): string | null {
-  return null;
-}

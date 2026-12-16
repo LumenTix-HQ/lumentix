@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { forwardedHeaders } from '@/lib/server/forwarded-headers';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
 const BACKEND_ORIGIN = new URL(BACKEND_URL).origin;
@@ -21,6 +22,8 @@ function isSafeSegment(segment: string): boolean {
     segment.length > 0 &&
     !segment.includes(':') &&
     !segment.includes('\\') &&
+    segment !== '.' &&
+    segment !== '..' &&
     !segment.startsWith('/')
   );
 }
@@ -51,7 +54,9 @@ function resolveUpstreamUrl(
     return null;
   }
 
-  if (url.origin !== BACKEND_ORIGIN) {
+  // Re-check the block list against what will actually be requested.
+  const resolved = url.pathname.split('/').filter(Boolean);
+  if (url.origin !== BACKEND_ORIGIN || BLOCKED_PREFIXES.includes(resolved[0])) {
     return null;
   }
 
@@ -81,7 +86,6 @@ async function proxyRequest(
   request: NextRequest,
   segments: string[],
   accessToken?: string,
-  refreshToken?: string,
 ): Promise<NextResponse> {
   const url = resolveUpstreamUrl(segments, request.nextUrl.search);
   if (!url) {
@@ -93,7 +97,7 @@ async function proxyRequest(
   // text corrupts the payload, so they are forwarded as raw bytes instead.
   const isBinaryBody = !contentType.includes('application/json');
 
-  const headers = new Headers();
+  const headers = forwardedHeaders(request);
   headers.set('Content-Type', contentType);
   if (accessToken) {
     headers.set('Authorization', `Bearer ${accessToken}`);
@@ -110,49 +114,8 @@ async function proxyRequest(
 
   const backendResponse = await fetch(url.toString(), init);
 
-  if (backendResponse.status === 401 && refreshToken) {
-    const refreshRes = await fetch(`${BACKEND_URL}/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
-    });
-
-    if (refreshRes.ok) {
-      const refreshData = await refreshRes.json();
-      const retryHeaders = new Headers(headers);
-      retryHeaders.set('Authorization', `Bearer ${refreshData.access_token}`);
-
-      const retryRes = await fetch(url.toString(), { ...init, headers: retryHeaders });
-      const res = await forwardResponse(retryRes);
-
-      if (refreshData.access_token) {
-        res.cookies.set('lumentix_access_token', refreshData.access_token, {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === 'production',
-          sameSite: 'lax',
-          path: '/',
-          maxAge: 60 * 60 * 24 * 7,
-        });
-      }
-      if (refreshData.refresh_token) {
-        res.cookies.set('lumentix_refresh_token', refreshData.refresh_token, {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === 'production',
-          sameSite: 'lax',
-          path: '/',
-          maxAge: 60 * 60 * 24 * 30,
-        });
-      }
-
-      return res;
-    }
-
-    const clearRes = NextResponse.json({ message: 'Session expired' }, { status: 401 });
-    clearRes.cookies.set('lumentix_access_token', '', { maxAge: 0, path: '/' });
-    clearRes.cookies.set('lumentix_refresh_token', '', { maxAge: 0, path: '/' });
-    return clearRes;
-  }
-
+  // No refresh and no cookie changes here: the browser refreshes once, through
+  // /api/auth/refresh, so rotated tokens are never replayed.
   return forwardResponse(backendResponse);
 }
 
@@ -162,8 +125,7 @@ async function handle(
 ): Promise<NextResponse> {
   const { path } = await params;
   const accessToken = request.cookies.get('lumentix_access_token')?.value;
-  const refreshToken = request.cookies.get('lumentix_refresh_token')?.value;
-  return proxyRequest(request, path ?? [], accessToken, refreshToken);
+  return proxyRequest(request, path ?? [], accessToken);
 }
 
 export async function GET(
