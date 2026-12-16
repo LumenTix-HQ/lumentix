@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { clearTokens } from '@/lib/auth/auth';
 import { normalizeRole, ROLES, type Role } from '@/lib/auth/roles';
@@ -17,6 +17,8 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   logout: () => Promise<void>;
+  /** Re-reads the signed-in user, e.g. right after logging in. */
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -24,6 +26,7 @@ const AuthContext = createContext<AuthContextType>({
   isAuthenticated: false,
   isLoading: true,
   logout: async () => {},
+  refreshUser: async () => {},
 });
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -31,40 +34,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    // Auth now lives in an httpOnly cookie the client can't read directly, so
-    // the current user is resolved by asking the backend (via /api/proxy,
-    // which forwards the cookie as a bearer token) rather than decoding a
-    // token out of localStorage.
-    async function loadUser() {
-      try {
-        const res = await fetch('/api/proxy/auth/me', { credentials: 'include' });
-        if (!res.ok) {
-          if (!cancelled) setUser(null);
-          return;
-        }
-        const data = await res.json();
-        if (!cancelled) {
-          setUser({
-            id: data.id,
-            email: data.email,
-            role: normalizeRole(data.role) ?? ROLES.ATTENDEE,
-          });
-        }
-      } catch {
-        if (!cancelled) setUser(null);
-      } finally {
-        if (!cancelled) setIsLoading(false);
+  // Auth lives in an httpOnly cookie the client can't read, so the current user
+  // is resolved by asking the backend through /api/proxy.
+  const refreshUser = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await fetch('/api/proxy/auth/me', { credentials: 'include' });
+      if (!res.ok) {
+        setUser(null);
+        return;
       }
+      const data = await res.json();
+      setUser({
+        id: data.id,
+        email: data.email,
+        role: normalizeRole(data.role) ?? ROLES.ATTENDEE,
+      });
+    } catch {
+      setUser(null);
+    } finally {
+      setIsLoading(false);
     }
-
-    loadUser();
-    return () => {
-      cancelled = true;
-    };
   }, []);
+
+  useEffect(() => {
+    void refreshUser();
+  }, [refreshUser]);
 
   // Keep the API client's notion of "signed in" in sync with the resolved user
   // (see #1616: only authenticated sessions may be redirected on a 401).
@@ -83,7 +78,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, isAuthenticated: !!user, isLoading, logout }}>
+    <AuthContext.Provider value={{ user, isAuthenticated: !!user, isLoading, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

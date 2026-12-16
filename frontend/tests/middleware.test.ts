@@ -178,4 +178,12 @@ describe('middleware', () => {
       expect(location.pathname).toBe('/');
     });
   });
+
+  describe('CSP header (#1771)', () => {
+    it('sets a nonce policy on public pages without redirecting', () => {
+      const res = middleware(buildRequest('/events'));
+      expect(res.headers.get('location')).toBeNull();
+      expect(res.headers.get('Content-Security-Policy')).toMatch(/'nonce-[^']+' 'strict-dynamic'/);
+    });
+  });
 });

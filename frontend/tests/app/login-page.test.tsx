@@ -13,6 +13,7 @@ vi.mock('next-intl', () => ({
   useTranslations: () => (key: string) => key,
 }));
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ refreshUser: vi.fn() }) }));
 import LoginPage from '@/app/login/page';
 
 const mockFetch = vi.fn();
