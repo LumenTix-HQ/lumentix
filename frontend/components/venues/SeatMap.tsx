@@ -261,6 +261,7 @@ function SeatMapCanvas({
                     else seatRefs.current.delete(seat.id);
                   }}
                   role="button"
+                  {...{ title: `${seat.seatIdentifier || `${String.fromCharCode(64 + seat.row)}${seat.number}`} - ${seat.status}` }}
                   tabIndex={seat.id === tabStopId ? 0 : -1}
                   aria-label={injectAriaLabels.seat(seat, selected)}
                   aria-pressed={selected}

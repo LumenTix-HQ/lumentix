@@ -78,7 +78,7 @@ describe('AdminUsersPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Suspend' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(apiPatch).toHaveBeenCalledWith('/admin/users/u1/block'));
-    expect(await screen.findByText('Suspended')).toBeTruthy();
+    expect(await screen.findByText('Suspended', { selector: 'span' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Reactivate' })).toBeTruthy();
   });
 
@@ -86,10 +86,10 @@ describe('AdminUsersPage', () => {
     apiGet.mockResolvedValue(pageFixture([makeUser({ id: 'u2', email: 'bob@example.com', status: 'blocked' })]));
     render(<AdminUsersPage />);
     await screen.findByText('bob@example.com');
-    expect(screen.getByText('Suspended')).toBeTruthy();
+    expect(screen.getByText('Suspended', { selector: 'span' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Reactivate' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(apiPatch).toHaveBeenCalledWith('/admin/users/u2/unblock'));
-    expect(await screen.findByText('Active')).toBeTruthy();
+    expect(await screen.findByText('Active', { selector: 'span' })).toBeTruthy();
   });
 });
