@@ -1,5 +1,5 @@
-import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotEmpty, IsString, IsUUID } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateCampaignDto {
   @ApiProperty({ description: 'Campaign name', example: 'Early Bird Reminder' })
@@ -7,8 +7,7 @@ export class CreateCampaignDto {
   @IsNotEmpty()
   name!: string;
 
-  @ApiPropertyOptional({ description: 'Event this campaign is associated with' })
-  @IsOptional()
-  @IsString()
-  eventId?: string;
+  @ApiProperty({ description: 'Event this campaign is associated with' })
+  @IsUUID()
+  eventId!: string;
 }

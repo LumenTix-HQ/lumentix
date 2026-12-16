@@ -265,12 +265,25 @@ export class TaxReceiptsService {
     receiptId: string,
     recipientEmail?: string,
     pdfBuffer?: Buffer,
+    requesterId?: string,
   ): Promise<TaxReceiptResponseDto> {
     const receipt = await this.receiptRepo.findOne({
       where: { id: receiptId },
     });
     if (!receipt) {
       throw new NotFoundException(`Tax receipt "${receiptId}" not found.`);
+    }
+    // requesterId is set for HTTP calls; the internal call from generation omits it.
+    if (requesterId) {
+      if (receipt.userId !== requesterId) {
+        throw new ForbiddenException('You do not own this tax receipt.');
+      }
+      if (recipientEmail) {
+        const owner = await this.userRepo.findOne({ where: { id: requesterId } });
+        if (owner?.email.toLowerCase() !== recipientEmail.toLowerCase()) {
+          throw new BadRequestException('Receipts can only be sent to your account email.');
+        }
+      }
     }
     if (receipt.status === TaxReceiptStatus.PENDING) {
       throw new BadRequestException(

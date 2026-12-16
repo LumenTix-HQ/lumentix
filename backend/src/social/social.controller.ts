@@ -27,8 +27,9 @@ import { ConnectAttendeesDto } from './dto/connect-attendees.dto';
 import { CreateMeetupGroupDto } from './dto/create-meetup-group.dto';
 import { GenerateReferralLinkDto } from './dto/generate-referral-link.dto';
 import { TrackReferralConversionDto } from './dto/track-referral-conversion.dto';
-import { IssueReferralRewardDto } from './dto/issue-referral-reward.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Roles, Role } from '../common/decorators/roles.decorator';
+import { RolesGuard } from '../common/guards/roles.guard';
 import { AuthenticatedRequest } from '../common/interfaces/authenticated-request.interface';
 
 @ApiTags('Social')
@@ -265,6 +266,8 @@ export class SocialController {
   }
 
   @Post('referral/reward/:id')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN)
   @ApiOperation({
     summary: 'Issue referral reward',
     description:
@@ -274,9 +277,8 @@ export class SocialController {
   @ApiResponse({ status: 200, description: 'Reward issued successfully' })
   issueReferralReward(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto?: IssueReferralRewardDto,
   ) {
-    return this.socialService.issue_referral_reward(id, dto?.rewardType);
+    return this.socialService.issue_referral_reward(id);
   }
 
   @Get('referral/my-referrals')
@@ -297,7 +299,9 @@ export class SocialController {
   @ApiOperation({ summary: 'Validate a referral code' })
   @ApiParam({ name: 'code', description: 'Referral code (e.g. REF-ABC123)' })
   @ApiResponse({ status: 200, description: 'Referral details' })
-  validateReferralCode(@Param('code') code: string) {
-    return this.socialService.getReferralByCode(code);
+  async validateReferralCode(@Param('code') code: string) {
+    const { eventId, status, expiresAt } =
+      await this.socialService.getReferralByCode(code);
+    return { code, eventId, status, expiresAt };
   }
 }

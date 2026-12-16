@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, LessThan, Repository, QueryFailedError } from 'typeorm';
+import { DataSource, LessThan, Repository, QueryFailedError, EntityManager } from 'typeorm';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes, randomInt } from 'crypto';
@@ -89,10 +89,13 @@ export class LoyaltyService {
    * Award loyalty points to a user after a confirmed event attendance.
    * Creates the loyalty account if it doesn't exist yet.
    */
-  async awardLoyaltyPoints(dto: AwardPointsDto): Promise<LoyaltyTransaction> {
+  async awardLoyaltyPoints(
+    dto: AwardPointsDto,
+    manager?: EntityManager,
+  ): Promise<LoyaltyTransaction> {
     const { userId, points, eventId, description } = dto;
 
-    const saved = await this.dataSource.transaction(async (em) => {
+    const work = async (em: EntityManager) => {
       // Upsert loyalty account
       let account = await em.findOne(LoyaltyAccount, { where: { userId } });
       if (!account) {
@@ -126,7 +129,11 @@ export class LoyaltyService {
       );
 
       return saved;
-    });
+    };
+
+    // When a manager is supplied the writes commit (or roll back) with the caller.
+    if (manager) return work(manager);
+    const saved = await this.dataSource.transaction(work);
 
     // Earning points can promote the user; evaluate after the balance commits.
     await this.evaluateTierStatusSafely(userId);

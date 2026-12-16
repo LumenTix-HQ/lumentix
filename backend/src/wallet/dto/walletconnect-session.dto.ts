@@ -23,6 +23,11 @@ export class ApproveWalletSessionDto {
   @IsNotEmpty()
   @IsString()
   topic: string;
+
+  @ApiProperty({ description: 'Base64 signature of the message returned by initiate' })
+  @IsNotEmpty()
+  @IsString()
+  signature: string;
 }
 
 export class DisconnectWalletDto {

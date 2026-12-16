@@ -21,6 +21,8 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
+import { Throttle } from '@nestjs/throttler';
+import { EmailTaxReceiptDto } from './dto/email-tax-receipt.dto';
 import { TaxReceiptsService } from './tax-receipts.service';
 import { GenerateTaxReceiptDto } from './dto/generate-tax-receipt.dto';
 import { TaxReceiptResponseDto } from './dto/tax-receipt-response.dto';
@@ -104,6 +106,7 @@ export class TaxReceiptsController {
    * forwarded to their accountant.
    */
   @Post(':id/email')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Email a previously generated tax receipt' })
   @ApiParam({ name: 'id', description: 'Tax receipt UUID' })
   @ApiQuery({
@@ -119,8 +122,9 @@ export class TaxReceiptsController {
   })
   emailTaxReceipt(
     @Param('id', ParseUUIDPipe) id: string,
-    @Query('to') recipientEmail?: string,
+    @Req() req: AuthenticatedRequest,
+    @Query() query: EmailTaxReceiptDto,
   ): Promise<TaxReceiptResponseDto> {
-    return this.taxReceiptsService.emailTaxReceipt(id, recipientEmail);
+    return this.taxReceiptsService.emailTaxReceipt(id, query.to, undefined, req.user.id);
   }
 }

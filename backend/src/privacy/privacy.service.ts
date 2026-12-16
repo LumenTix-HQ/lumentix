@@ -29,7 +29,7 @@ import { Payment } from '../payments/entities/payment.entity';
  */
 export interface UserDataExport {
   exportedAt: string;
-  profile: Omit<User, 'passwordHash'>;
+  profile: Record<string, unknown>;
   // Event & Registration data
   tickets: TicketEntity[];
   registrations: Registration[];
@@ -65,6 +65,13 @@ export interface AnonymizationResult {
     socialProfile: number;
     connections: number;
   };
+}
+
+/** Drops signatures, signed XDRs, tokens and secrets from an exported row. */
+function withoutSecrets<T extends object>(row: T): T {
+  return Object.fromEntries(
+    Object.entries(row).filter(([key]) => !/signature|xdr|token|secret/i.test(key)),
+  ) as T;
 }
 
 @Injectable()
@@ -144,24 +151,44 @@ export class PrivacyService {
       this.paymentRepository.find({ where: { userId } }),
     ]);
 
-    const { passwordHash, ...profile } = user;
+    // Allow-list: spreading the entity would bypass @Exclude() and leak MFA secrets.
+    const profile = {
+      id: user.id,
+      email: user.email,
+      displayName: user.displayName,
+      logoUrl: user.logoUrl,
+      role: user.role,
+      status: user.status,
+      stellarPublicKey: user.stellarPublicKey,
+      balances: user.balances,
+      emailVerified: user.emailVerified,
+      emailOptOut: user.emailOptOut,
+      notificationPreferences: user.notificationPreferences,
+      channelNotificationPreferences: user.channelNotificationPreferences,
+      refundPreferences: user.refundPreferences,
+      quietHours: user.quietHours,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+      mfaEnabled: Boolean((user.mfaConfig as any)?.enabled),
+      mfaMethod: (user.mfaConfig as any)?.method ?? null,
+    };
 
     return {
       exportedAt: new Date().toISOString(),
       profile,
-      tickets,
+      tickets: tickets.map(withoutSecrets),
       registrations,
       reviews,
       chatMessages,
       loyaltyAccount,
       loyaltyTransactions,
       loyaltyDiscounts,
-      insurancePolicies,
+      insurancePolicies: insurancePolicies.map(withoutSecrets),
       achievements: userAchievements,
       badges: userBadges,
       socialProfile,
       connections,
-      payments,
+      payments: payments.map(withoutSecrets),
       coverageNote: 'Complete GDPR Article 15 export including all user-linked personal data across loyalty, insurance, gamification, social, and financial modules.',
     };
   }
@@ -185,7 +212,27 @@ export class PrivacyService {
     user.deletedAt = new Date();
     await this.usersRepository.save(user);
 
+    // Anonymize now: once deletedAt is set the user can no longer authenticate.
+    // If this fails the request stays pending for an admin to process.
+    await this.performAnonymization(user, saved);
+
     return saved;
+  }
+
+  async listPendingDeletionRequests(): Promise<DataDeletionRequest[]> {
+    return this.deletionRequestRepository.find({
+      where: { status: 'pending' },
+      order: { requestedAt: 'ASC' },
+    });
+  }
+
+  async processDeletionRequest(requestId: string): Promise<AnonymizationResult> {
+    const request = await this.deletionRequestRepository.findOne({
+      where: { id: requestId, status: 'pending' },
+    });
+    if (!request) throw new NotFoundException('Pending deletion request not found');
+    const user = await this.getUserOrThrow(request.userId);
+    return this.performAnonymization(user, request);
   }
 
   /**
@@ -210,6 +257,14 @@ export class PrivacyService {
     }
 
     const user = await this.getUserOrThrow(userId);
+    return this.performAnonymization(user, deletionRequest);
+  }
+
+  private async performAnonymization(
+    user: User,
+    deletionRequest: DataDeletionRequest,
+  ): Promise<AnonymizationResult> {
+    const userId = user.id;
 
     // Anonymize records across all modules
     const reviewsResult = await this.reviewsRepository.update(
@@ -255,6 +310,8 @@ export class PrivacyService {
     user.googleId = null;
     user.stellarPublicKey = null;
     user.emailVerificationToken = null;
+    user.mfaConfig = null as any;
+    user.mfaSessions = [];
     await this.usersRepository.save(user);
 
     deletionRequest.status = 'completed';

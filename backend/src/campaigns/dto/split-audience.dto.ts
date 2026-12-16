@@ -1,11 +1,11 @@
-import { IsArray, IsNotEmpty, IsObject, IsOptional, IsString } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsObject, IsOptional, IsUUID } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class SplitAudienceDto {
   @ApiProperty({ description: 'User ids to split across the campaign variants and send to', type: [String] })
   @IsArray()
-  @IsString({ each: true })
-  @IsNotEmpty({ each: true })
+  @ArrayMaxSize(1000)
+  @IsUUID('4', { each: true })
   recipientUserIds!: string[];
 
   @ApiPropertyOptional({

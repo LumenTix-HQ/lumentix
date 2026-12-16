@@ -9,6 +9,9 @@ import { localDateTimeToUTC } from "@/lib/utils/datetime";
 import { apiGet, apiPost } from "@/lib/api-client";
 import { uploadEventImage } from "@/lib/utils/image-upload";
 import { useWallet } from "@/contexts/WalletContext";
+import { useAuth } from "@/contexts/AuthContext";
+import { hasRole, ROLES } from "@/lib/auth/roles";
+import RequestOrganizerRole from "@/components/events/RequestOrganizerRole";
 
 type EventRecord = { id: string; title: string; location?: string };
 
@@ -18,7 +21,17 @@ function toApiDate(value: string, timezone: string): string {
     return localDateTimeToUTC(value, timezone);
 }
 
+function toTierDto(tier: CreateEventFormValues["sponsorTiers"][number]) {
+    return {
+        name: tier.name,
+        price: tier.minAmount,
+        maxSponsors: tier.maxContributors ?? 100,
+        benefits: tier.benefits || undefined,
+    };
+}
+
 export default function CreateEventPage() {
+    const { user } = useAuth();
     const { publicKey } = useWallet();
     const [events, setEvents] = useState<EventRecord[]>([]);
     const [submitError, setSubmitError] = useState<string | null>(null);
@@ -79,11 +92,25 @@ export default function CreateEventPage() {
                 location: values.location || undefined,
                 startDate: toApiDate(values.startDate, values.timezone),
                 endDate: toApiDate(values.endDate, values.timezone),
-                timezone: values.timezone,
                 ticketPrice: values.ticketPrice,
                 currency: values.currency,
                 status: values.status,
             });
+            const failedTiers: string[] = [];
+            if (values.sponsorshipEnabled) {
+                for (const tier of values.sponsorTiers) {
+                    try {
+                        await apiPost(`events/${created.id}/tiers`, toTierDto(tier));
+                    } catch {
+                        failedTiers.push(tier.name);
+                    }
+                }
+            }
+            if (failedTiers.length > 0) {
+                setSubmitError(
+                    `The event was created, but these sponsor tiers were not saved: ${failedTiers.join(", ")}.`,
+                );
+            }
             setSubmitSuccess(`Event "${created.title}" created successfully.`);
 
             // The image endpoint needs the event id, so the upload is a second
@@ -130,6 +157,10 @@ export default function CreateEventPage() {
         setFormData(values);
         setShowPreview(true);
     }, []);
+
+    if (user && !hasRole(user.role, ROLES.ORGANIZER, ROLES.ADMIN)) {
+        return <RequestOrganizerRole />;
+    }
 
     return (
         <>

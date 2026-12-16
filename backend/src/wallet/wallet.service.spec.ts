@@ -233,4 +233,46 @@ describe('WalletService', () => {
       });
     });
   });
+
+  describe('WalletConnect session ownership (#1765)', () => {
+    const session = (over = {}) =>
+      JSON.stringify({
+        userId: 'user-1',
+        message: 'sign me',
+        publicKey: validPublicKey,
+        pairingTopic: 't',
+        status: 'pending',
+        ...over,
+      });
+    const sig = validKp.sign(Buffer.from('sign me')).toString('base64');
+
+    it('rejects another user', async () => {
+      (redis.get as jest.Mock).mockResolvedValue(session());
+      await expect(
+        walletService.approveWalletConnectSession('s', validPublicKey, 't', sig, 'user-2'),
+      ).rejects.toThrow('not found');
+    });
+
+    it('rejects a swapped key', async () => {
+      (redis.get as jest.Mock).mockResolvedValue(session());
+      await expect(
+        walletService.approveWalletConnectSession('s', Keypair.random().publicKey(), 't', sig, 'user-1'),
+      ).rejects.toThrow('does not match');
+    });
+
+    it('rejects a missing signature', async () => {
+      (redis.get as jest.Mock).mockResolvedValue(session());
+      await expect(
+        walletService.approveWalletConnectSession('s', validPublicKey, 't', '', 'user-1'),
+      ).rejects.toThrow('Invalid signature');
+    });
+
+    it("does not disconnect another user's session", async () => {
+      (redis.get as jest.Mock).mockResolvedValue(session());
+      await expect(
+        walletService.disconnectWalletConnectSession('s', validPublicKey, 'user-2'),
+      ).rejects.toThrow('not found');
+      expect(redis.del).not.toHaveBeenCalled();
+    });
+  });
 });

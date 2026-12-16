@@ -1,5 +1,6 @@
 "use client";
 
+import { PUBLIC_API_BASE } from '@/lib/api/public-base';
 import {useState, useEffect, useCallback, useRef} from "react";
 import {Event, EventFilters} from "@/types/event";
 import EventCard from "@/components/events/EventCard";
@@ -12,7 +13,7 @@ import EmptyState from "@/components/events/EmptyState";
 import { useDebounce } from "@/hooks/useDebounce";
 import { precacheEventData, eventDataUrls } from "@/lib/pwa/offline-events";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const API_BASE = PUBLIC_API_BASE;
 const ITEMS_PER_PAGE = 12;
 
 const DEFAULT_FILTERS: EventFilters = {

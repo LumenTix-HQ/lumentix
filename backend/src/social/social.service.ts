@@ -8,7 +8,8 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { TicketEntity } from '../tickets/entities/ticket.entity';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes, randomInt } from 'crypto';
 import {
@@ -30,7 +31,6 @@ import { ConnectAttendeesDto } from './dto/connect-attendees.dto';
 import { CreateMeetupGroupDto } from './dto/create-meetup-group.dto';
 import { GenerateReferralLinkDto } from './dto/generate-referral-link.dto';
 import { TrackReferralConversionDto } from './dto/track-referral-conversion.dto';
-import { IssueReferralRewardDto } from './dto/issue-referral-reward.dto';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 
 @Injectable()
@@ -48,6 +48,9 @@ export class SocialService {
     private readonly meetupMemberRepo: Repository<MeetupMember>,
     @InjectRepository(Referral)
     private readonly referralRepo: Repository<Referral>,
+    @InjectRepository(TicketEntity)
+    private readonly ticketRepo: Repository<TicketEntity>,
+    private readonly dataSource: DataSource,
     @Optional()
     private readonly loyaltyService?: LoyaltyService,
     @Optional()
@@ -560,8 +563,12 @@ export class SocialService {
 
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days validity
 
-    const rewardType = dto.rewardType ?? RewardType.LOYALTY_POINTS;
-    const rewardValue = rewardType === RewardType.DISCOUNT_CODE ? 10 : 100;
+    // Discount-code rewards were never redeemable at checkout, so they are not offered.
+    if (dto.rewardType === RewardType.DISCOUNT_CODE) {
+      throw new BadRequestException('Discount code rewards are not supported');
+    }
+    const rewardType = RewardType.LOYALTY_POINTS;
+    const rewardValue = 100;
 
     const referral = this.referralRepo.create({
       referrerId: userId,
@@ -605,6 +612,10 @@ export class SocialService {
     }
 
     if (referral.status === ReferralStatus.CONVERTED) {
+      // Idempotent for the same buyer and ticket.
+      if (referral.refereeId === refereeId && referral.ticketId === dto.ticketId) {
+        return referral;
+      }
       throw new BadRequestException('Referral code has already been converted');
     }
 
@@ -614,40 +625,66 @@ export class SocialService {
       throw new BadRequestException('Referral code has expired');
     }
 
-    referral.refereeId = refereeId;
-    referral.ticketId = dto.ticketId;
-    if (dto.eventId) {
-      referral.eventId = dto.eventId;
+    const ticket = await this.ticketRepo.findOne({ where: { id: dto.ticketId } });
+    if (!ticket) {
+      throw new NotFoundException('Ticket not found');
     }
-    referral.status = ReferralStatus.CONVERTED;
-    referral.convertedAt = new Date();
+    if (ticket.ownerId !== refereeId) {
+      throw new ForbiddenException('Ticket does not belong to you');
+    }
+    if (ticket.status !== 'valid') {
+      throw new BadRequestException('Ticket is not valid');
+    }
+    if (ticket.createdAt.getTime() < referral.createdAt.getTime()) {
+      throw new BadRequestException('Ticket was purchased before the referral was created');
+    }
+    if (referral.eventId && ticket.eventId !== referral.eventId) {
+      throw new BadRequestException('Ticket is for a different event');
+    }
+    if (await this.referralRepo.findOne({ where: { ticketId: ticket.id } })) {
+      throw new BadRequestException('Ticket has already been used for a referral');
+    }
 
-    const updated = await this.referralRepo.save(referral);
+    // Conditional update so that only one caller can convert the code.
+    const claim = await this.referralRepo.update(
+      { id: referral.id, status: ReferralStatus.PENDING },
+      {
+        refereeId,
+        ticketId: ticket.id,
+        eventId: referral.eventId ?? ticket.eventId,
+        status: ReferralStatus.CONVERTED,
+        convertedAt: new Date(),
+      },
+    );
+    if (!claim.affected) {
+      throw new BadRequestException('Referral code has already been converted');
+    }
+
     this.logger.log(
-      `Referral ${referral.code} converted for ticket ${dto.ticketId} by referee ${refereeId}`,
+      `Referral ${referral.code} converted for ticket ${ticket.id} by referee ${refereeId}`,
     );
 
-    // Automatically trigger reward issuance for the referrer
     try {
       await this.issue_referral_reward(referral.id);
     } catch (err) {
+      // rewardIssued was rolled back, so an admin can retry.
       this.logger.warn(
         `Automated reward issuance postponed for referral ${referral.id}: ${(err as Error).message}`,
       );
     }
 
-    return updated;
+    return (await this.referralRepo.findOne({ where: { id: referral.id } }))!;
   }
 
   /**
-   * Issues referral rewards (loyalty points or discount codes) to the referrer.
+   * Awards the referrer's loyalty points exactly once. The claim and the loyalty
+   * write share a transaction, so a failed award leaves rewardIssued = false.
    */
   async issue_referral_reward(
     referralId: string,
-    rewardType?: RewardType,
   ): Promise<{
     referral: Referral;
-    rewardDetails: { type: RewardType; value: number; discountCode?: string };
+    rewardDetails: { type: RewardType; value: number };
   }> {
     const referral = await this.referralRepo.findOne({ where: { id: referralId } });
     if (!referral) {
@@ -658,57 +695,37 @@ export class SocialService {
       throw new BadRequestException('Referral must be in CONVERTED status before issuing reward');
     }
 
-    if (referral.rewardIssued) {
-      return {
-        referral,
-        rewardDetails: {
-          type: referral.rewardType,
-          value: referral.rewardValue,
-          discountCode: referral.discountCode ?? undefined,
+    const value = referral.rewardValue || 100;
+    const result = {
+      referral,
+      rewardDetails: { type: RewardType.LOYALTY_POINTS, value },
+    };
+    if (referral.rewardIssued) return result;
+    if (!this.loyaltyService) {
+      throw new BadRequestException('Loyalty service is unavailable');
+    }
+    const loyalty = this.loyaltyService;
+
+    await this.dataSource.transaction(async (em) => {
+      const claim = await em.update(
+        Referral,
+        { id: referral.id, rewardIssued: false },
+        { rewardIssued: true },
+      );
+      if (!claim.affected) return;
+      await loyalty.awardLoyaltyPoints(
+        {
+          userId: referral.referrerId,
+          points: value,
+          eventId: referral.eventId ?? undefined,
+          description: `Referral bonus for code ${referral.code}`,
         },
-      };
-    }
-
-    const resolvedType = rewardType ?? referral.rewardType;
-    let discountCode: string | undefined = undefined;
-
-    if (resolvedType === RewardType.LOYALTY_POINTS) {
-      const pointsToAward = referral.rewardValue || 100;
-      if (this.loyaltyService) {
-        try {
-          await this.loyaltyService.awardLoyaltyPoints({
-            userId: referral.referrerId,
-            points: pointsToAward,
-            eventId: referral.eventId ?? undefined,
-            description: `Referral bonus for code ${referral.code}`,
-          });
-        } catch (err) {
-          this.logger.warn(
-            `Failed to credit loyalty points via LoyaltyService: ${(err as Error).message}`,
-          );
-        }
-      }
-    } else if (resolvedType === RewardType.DISCOUNT_CODE) {
-      discountCode = `REF-${randomBytes(3).toString('hex').toUpperCase()}`;
-      referral.discountCode = discountCode;
-    }
+        em,
+      );
+    });
 
     referral.rewardIssued = true;
-    referral.rewardType = resolvedType;
-    const saved = await this.referralRepo.save(referral);
-
-    this.logger.log(
-      `Issued referral reward (${resolvedType}) for referral ${referral.id} to user ${referral.referrerId}`,
-    );
-
-    return {
-      referral: saved,
-      rewardDetails: {
-        type: resolvedType,
-        value: referral.rewardValue,
-        discountCode,
-      },
-    };
+    return result;
   }
 
   // CamelCase aliases

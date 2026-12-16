@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isTokenExpired, maxAgeFromJwt, decodeJwtRole } from '@/lib/auth/token';
 import { hasRole, ROLES } from '@/lib/auth/roles';
+import { buildCsp } from '@/lib/csp';
 
 /**
  * Pages that require an authenticated user. `/events/:id/analytics` and
@@ -22,6 +23,8 @@ export const config = {
     '/admin/:path*',
     '/events/:id/analytics',
     '/venues/:eventId/capacity',
+    // Every page needs the CSP nonce.
+    '/((?!api|_next/static|_next/image|favicon.ico|sw.js).*)',
   ],
 };
 
@@ -56,7 +59,23 @@ async function refreshTokens(refreshToken: string): Promise<Tokens | null> {
   }
 }
 
+const PROTECTED_ROUTE =
+  /^\/(?:create|my-tickets|my-payments|reviews|scheduling|gamification|insurance|resale|profile)$|^\/(?:organizer|admin)(?:\/|$)|^\/events\/[^/]+\/analytics$|^\/venues\/[^/]+\/capacity$/;
+
+/** Continues the request with a fresh CSP nonce on both request and response. */
+function withCsp(req: NextRequest): NextResponse {
+  const nonce = btoa(crypto.randomUUID());
+  const csp = buildCsp(nonce);
+  const headers = new Headers(req.headers);
+  headers.set('x-nonce', nonce);
+  headers.set('Content-Security-Policy', csp);
+  const res = NextResponse.next({ request: { headers } });
+  res.headers.set('Content-Security-Policy', csp);
+  return res;
+}
+
 export default async function middleware(req: NextRequest) {
+  if (!PROTECTED_ROUTE.test(req.nextUrl.pathname)) return withCsp(req);
   let token = req.cookies.get('lumentix_access_token')?.value;
   const url = req.nextUrl.clone();
   const pathname = req.nextUrl.pathname;
@@ -100,9 +119,9 @@ export default async function middleware(req: NextRequest) {
     }
   }
 
-  if (!refreshed) return NextResponse.next();
+  if (!refreshed) return withCsp(req);
 
-  const res = NextResponse.next({ request: { headers: req.headers } });
+  const res = withCsp(req);
   const options = {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',

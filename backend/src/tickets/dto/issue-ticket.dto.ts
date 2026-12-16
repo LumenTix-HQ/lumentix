@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class IssueTicketDto {
@@ -6,4 +6,8 @@ export class IssueTicketDto {
   @IsString()
   @IsNotEmpty()
   paymentId!: string;
+
+  @IsOptional()
+  @IsString()
+  referralCode?: string;
 }

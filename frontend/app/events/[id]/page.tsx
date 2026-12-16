@@ -1,18 +1,22 @@
+import { PUBLIC_API_BASE } from '@/lib/api/public-base';
 import { notFound } from 'next/navigation';
 import type { Metadata } from "next";
 import { Event } from "@/types/event";
 import EventDetailClient from "@/components/events/EventDetailClient";
 import PaymentFlow from "@/components/PaymentFlow";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
+const API_BASE = PUBLIC_API_BASE;
+
+class ApiUnavailable extends Error {}
 
 async function getEvent(id: string): Promise<Event | null> {
   try {
     const res = await fetch(`${API_BASE}/events/${id}`, { cache: 'no-store' });
-    if (!res.ok) return null;
-    return res.json();
+    if (res.status === 404 || res.status === 400) return null;
+    if (!res.ok) throw new ApiUnavailable();
+    return await res.json();
   } catch {
-    return null;
+    throw new ApiUnavailable();
   }
 }
 
@@ -21,7 +25,7 @@ export async function generateMetadata({
 }: {
   params: { id: string };
 }): Promise<Metadata> {
-  const event = await getEvent(params.id);
+  const event = await getEvent(params.id).catch(() => null);
 
   if (!event) {
     return { title: "Event not found | Lumentix" };
@@ -45,7 +49,18 @@ export async function generateMetadata({
 }
 
 export default async function EventDetailPage({ params }: { params: { id: string } }) {
-  const event = await getEvent(params.id);
+  let event: Event | null;
+  try {
+    event = await getEvent(params.id);
+  } catch {
+    return (
+      <main className="min-h-screen flex items-center justify-center p-8 text-center">
+        <p role="alert" className="text-red-300">
+          We couldn&apos;t load this event right now. Please try again shortly.
+        </p>
+      </main>
+    );
+  }
   if (!event) notFound();
 
   return (

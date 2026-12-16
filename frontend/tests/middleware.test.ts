@@ -204,4 +204,12 @@ describe('middleware', () => {
       expect(location.searchParams.get('redirect')).toBe('/my-tickets?paymentId=p1');
     });
   });
+
+  describe('CSP header (#1771)', () => {
+    it('sets a nonce policy on public pages without redirecting', async () => {
+      const res = await middleware(buildRequest('/events'));
+      expect(res.headers.get('location')).toBeNull();
+      expect(res.headers.get('Content-Security-Policy')).toMatch(/'nonce-[^']+' 'strict-dynamic'/);
+    });
+  });
 });
