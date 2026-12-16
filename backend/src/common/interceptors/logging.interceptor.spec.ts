@@ -20,7 +20,7 @@ describe('LoggingInterceptor', () => {
   it('should log successful requests', (done) => {
     const mockContext = {
       switchToHttp: () => ({
-        getRequest: () => ({ method: 'GET', url: '/test' }),
+        getRequest: () => ({ get: () => '', method: 'GET', url: '/test' }),
         getResponse: () => ({ statusCode: 200 }),
       }),
     } as unknown as ExecutionContext;
@@ -42,7 +42,7 @@ describe('LoggingInterceptor', () => {
   it('should log thrown errors', (done) => {
     const mockContext = {
       switchToHttp: () => ({
-        getRequest: () => ({ method: 'POST', url: '/error' }),
+        getRequest: () => ({ get: () => '', method: 'POST', url: '/error' }),
       }),
     } as unknown as ExecutionContext;
 
@@ -67,7 +67,7 @@ describe('LoggingInterceptor', () => {
   it('should pass through the response value unchanged', (done) => {
     const mockContext = {
       switchToHttp: () => ({
-        getRequest: () => ({ method: 'GET', url: '/data' }),
+        getRequest: () => ({ get: () => '', method: 'GET', url: '/data' }),
         getResponse: () => ({ statusCode: 200 }),
       }),
     } as unknown as ExecutionContext;
@@ -87,7 +87,7 @@ describe('LoggingInterceptor', () => {
   it('should re-throw the error after logging', (done) => {
     const mockContext = {
       switchToHttp: () => ({
-        getRequest: () => ({ method: 'DELETE', url: '/resource/1' }),
+        getRequest: () => ({ get: () => '', method: 'DELETE', url: '/resource/1' }),
       }),
     } as unknown as ExecutionContext;
 
@@ -108,7 +108,7 @@ describe('LoggingInterceptor', () => {
   it('should use 500 as default status when error has no status', (done) => {
     const mockContext = {
       switchToHttp: () => ({
-        getRequest: () => ({ method: 'GET', url: '/crash' }),
+        getRequest: () => ({ get: () => '', method: 'GET', url: '/crash' }),
       }),
     } as unknown as ExecutionContext;
 
@@ -128,7 +128,7 @@ describe('LoggingInterceptor', () => {
   it('should log the correct HTTP method and URL', (done) => {
     const mockContext = {
       switchToHttp: () => ({
-        getRequest: () => ({ method: 'PATCH', url: '/users/42' }),
+        getRequest: () => ({ get: () => '', method: 'PATCH', url: '/users/42' }),
         getResponse: () => ({ statusCode: 204 }),
       }),
     } as unknown as ExecutionContext;

@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   HealthCheckResult,
@@ -61,7 +62,9 @@ describe('HealthController', () => {
           useValue: stellarIndicator,
         },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     controller = module.get<HealthController>(HealthController);
   });

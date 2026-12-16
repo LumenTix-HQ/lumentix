@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
@@ -23,7 +24,9 @@ describe('PaymentsController', () => {
       providers: [
         { provide: PaymentsService, useValue: mockPaymentsService },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     controller = module.get<PaymentsController>(PaymentsController);
   });
