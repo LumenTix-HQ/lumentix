@@ -5,8 +5,9 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, LessThan, In } from 'typeorm';
+import { Repository, LessThan, In, MoreThan, Not } from 'typeorm';
 import { Horizon } from '@stellar/stellar-sdk';
 import { Payment, PaymentStatus } from './entities/payment.entity';
 import { PaginationDto } from '../common/pagination/dto/pagination.dto';
@@ -24,6 +25,7 @@ import { User } from '../users/entities/user.entity';
 import { ConfirmPaymentDto } from './dto/confirm-payment.dto';
 import { EscrowService } from './services/escrow.service';
 import { WebhooksService } from '../webhooks/webhooks.service';
+import { RefundService } from './refunds/refund.service';
 
 @Injectable()
 export class PaymentsService {
@@ -45,7 +47,7 @@ export class PaymentsService {
     private readonly currenciesService: CurrenciesService,
     private readonly escrowService: EscrowService,
     private readonly webhooksService: WebhooksService,
-    
+    private readonly moduleRef: ModuleRef,
   ) {}
 
 
@@ -142,16 +144,6 @@ export class PaymentsService {
       );
     }
 
-    // Capacity check
-    if (event.maxAttendees !== null) {
-      const sold = await this.ticketRepository.count({
-        where: { eventId, status: 'valid' },
-      });
-      if (sold >= event.maxAttendees) {
-        throw new BadRequestException('Event has reached maximum capacity');
-      }
-    }
-
     const existing = await this.paymentsRepository.findOne({
       where: { eventId, userId, status: PaymentStatus.PENDING },
     });
@@ -201,19 +193,44 @@ export class PaymentsService {
       finalPrice += carbonOffsetAmount;
     }
 
-    const payment = this.paymentsRepository.create({
-      eventId,
-      userId,
-      amount: finalPrice,
-      currency: selectedCurrency,
-      status: PaymentStatus.PENDING,
-      expiresAt: new Date(Date.now() + 30 * 60 * 1000), // 30 minutes TTL
-      transactionHash: null,
-      seriesId: event.seriesId,
-      isSeasonPass: false,
-      carbonOffsetAmount,
-    });
-    const saved = await this.paymentsRepository.save(payment);
+    // Count seats and reserve one while holding the event row, so concurrent
+    // intents cannot oversell.
+    const saved = await this.paymentsRepository.manager.transaction(
+      async (manager) => {
+        if (event.maxAttendees !== null) {
+          await manager.findOne(Event, {
+            where: { id: eventId },
+            lock: { mode: 'pessimistic_write' },
+          });
+          const sold = await manager.count(TicketEntity, {
+            where: { eventId, status: 'valid' },
+          });
+          const pending = await manager.count(Payment, {
+            where: {
+              eventId,
+              status: PaymentStatus.PENDING,
+              expiresAt: MoreThan(new Date()),
+            },
+          });
+          if (sold + pending >= event.maxAttendees) {
+            throw new BadRequestException('Event has reached maximum capacity');
+          }
+        }
+        const payment = this.paymentsRepository.create({
+          eventId,
+          userId,
+          amount: finalPrice,
+          currency: selectedCurrency,
+          status: PaymentStatus.PENDING,
+          expiresAt: new Date(Date.now() + 30 * 60 * 1000), // 30 minutes TTL
+          transactionHash: null,
+          seriesId: event.seriesId,
+          isSeasonPass: false,
+          carbonOffsetAmount,
+        });
+        return manager.save(Payment, payment);
+      },
+    );
 
     await this.auditService.log({
       action: AuditAction.PAYMENT_INTENT_CREATED,
@@ -389,7 +406,8 @@ export class PaymentsService {
     const payment = await this.paymentsRepository.findOne({
       where: {
         id: memoValue,
-        status: PaymentStatus.PENDING,
+        // FAILED covers intents the expiry job closed after an on-time transfer.
+        status: In([PaymentStatus.PENDING, PaymentStatus.FAILED]),
       },
     });
 
@@ -403,7 +421,9 @@ export class PaymentsService {
       throw new ForbiddenException('You are not authorised to confirm this payment.');
     }
 
-    if (payment.expiresAt && payment.expiresAt < new Date()) {
+    // Judge expiry by when the transfer happened, not when we heard of it.
+    const paidAt = txRecord.created_at ? new Date(txRecord.created_at) : new Date();
+    if (payment.expiresAt && payment.expiresAt < paidAt) {
       payment.status = PaymentStatus.FAILED;
       await this.paymentsRepository.save(payment);
       throw new BadRequestException('Payment has expired.');
@@ -461,7 +481,15 @@ export class PaymentsService {
     payment.transactionHash = transactionHash;
     const confirmed = await this.paymentsRepository.save(payment);
 
-      
+    if (event && (await this.cannotBeSeated(event, confirmed))) {
+      await this.moduleRef
+        .get(RefundService, { strict: false })
+        .refundSinglePayment(confirmed.id);
+      throw new ConflictException(
+        'The event is sold out or cancelled; the payment is being refunded.',
+      );
+    }
+
     if (Number(confirmed.carbonOffsetAmount) > 0) {
       await this.process_carbon_donation(confirmed.id, Number(confirmed.carbonOffsetAmount));
       await this.allocate_offset_funds(confirmed.id);
@@ -483,6 +511,20 @@ export class PaymentsService {
     }
 
     return confirmed;
+  }
+
+  private async cannotBeSeated(event: Event, payment: Payment): Promise<boolean> {
+    if (event.status === EventStatus.CANCELLED) return true;
+    if (event.maxAttendees == null) return false;
+    // Confirmed payments that got there first hold the seats.
+    const ahead = await this.paymentsRepository.count({
+      where: {
+        eventId: event.id,
+        status: PaymentStatus.CONFIRMED,
+        id: Not(payment.id),
+      },
+    });
+    return ahead >= event.maxAttendees;
   }
 
   async findPaymentPath(

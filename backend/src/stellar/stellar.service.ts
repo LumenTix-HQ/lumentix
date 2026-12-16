@@ -206,18 +206,22 @@ export class StellarService implements OnModuleDestroy {
     return memo;
   }
 
-  streamPayments(callback: PaymentCallback): () => void {
+  streamPayments(
+    callback: PaymentCallback,
+    options: { cursor?: string; onError?: (error: unknown) => void } = {},
+  ): () => void {
     this.logger.debug('streamPayments: opening stream');
 
     const close = this.server
       .payments()
-      .cursor('now')
+      .cursor(options.cursor ?? 'now')
       .stream({
         onmessage: (payment) => {
           callback(payment as Horizon.ServerApi.PaymentOperationRecord);
         },
         onerror: (error) => {
           this.logger.error('streamPayments error', error);
+          options.onError?.(error);
         },
       });
 

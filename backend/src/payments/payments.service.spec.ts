@@ -19,6 +19,8 @@ describe('PaymentsService', () => {
     create: jest.Mock;
     save: jest.Mock;
     createQueryBuilder: jest.Mock;
+    count: jest.Mock;
+    manager: { transaction: jest.Mock };
   };
   let currenciesService: { findActiveCodes: jest.Mock };
   let eventsService: { getEventById: jest.Mock };
@@ -43,6 +45,17 @@ describe('PaymentsService', () => {
         updatedAt: new Date(),
       })),
       createQueryBuilder: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
+      manager: {
+        transaction: jest.fn(async (work: (manager: any) => unknown) =>
+          work({
+            findOne: jest.fn(),
+            count: jest.fn().mockResolvedValue(0),
+            save: (_entity: unknown, value: unknown) =>
+              paymentsRepository.save(value),
+          }),
+        ),
+      },
     };
 
     currenciesService = {
