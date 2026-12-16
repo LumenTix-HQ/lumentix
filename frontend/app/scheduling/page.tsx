@@ -5,10 +5,12 @@ import {
   detect_schedule_conflict,
   suggest_alternative_slots,
   resolve_conflict,
+  schedulingService,
   type ScheduleConflictReport,
   type AlternativeSlot,
   type ConflictResolution,
 } from '@/lib/scheduling';
+import type { EventCategory } from '@/types/event';
 
 interface OptimalTimingResult {
   recommendedStartDate: string;
@@ -44,6 +46,16 @@ export default function SchedulingOptimizationPage() {
     location: '',
     duration: 2,
     targetAudience: '',
+    rangeStart: '',
+    rangeEnd: '',
+  });
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+
+  // The backend validates against its lowercase category values.
+  const details = () => ({
+    category: formData.category as unknown as EventCategory,
+    location: formData.location,
+    duration: formData.duration,
   });
 
   // Venue conflict detection state
@@ -116,68 +128,42 @@ export default function SchedulingOptimizationPage() {
 
   const analyzeOptimalTiming = async () => {
     setLoading(true);
+    setScheduleError(null);
+    setAnalysisResult(null);
     try {
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
-      const mockResult: OptimalTimingResult = {
-        recommendedStartDate: '2024-06-15T18:00:00Z',
-        recommendedEndDate: '2024-06-15T20:00:00Z',
-        confidence: 0.87,
-        factors: {
-          seasonalScore: 0.92,
-          competitionScore: 0.85,
-          demographicScore: 0.88,
-          historicalPerformance: 0.83,
-        },
-        reasoning: [
-          'June shows highest historical attendance for tech events',
-          'Low competition period identified',
-          'Optimized for young-adults preferences',
-          'Weekend evening slot maximizes attendance',
-        ],
-      };
-      
-      setAnalysisResult(mockResult);
+      setAnalysisResult(
+        await schedulingService.analyzeOptimalTiming({
+          ...details(),
+          ...(formData.targetAudience ? { targetAudience: formData.targetAudience } : {}),
+        }),
+      );
     } catch (error) {
-      console.error('Analysis failed:', error);
+      setScheduleError(error instanceof Error ? error.message : 'Analysis failed');
     } finally {
       setLoading(false);
     }
   };
 
   const generateScheduleSuggestions = async () => {
+    if (!formData.rangeStart || !formData.rangeEnd) {
+      setScheduleError('Choose a date range to get suggestions.');
+      return;
+    }
     setLoading(true);
+    setScheduleError(null);
+    setSuggestions([]);
     try {
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      
-      const mockSuggestions: ScheduleSuggestion[] = [
-        {
-          timeSlot: {
-            startDate: '2024-06-15T18:00:00Z',
-            endDate: '2024-06-15T20:00:00Z',
+      setSuggestions(
+        await schedulingService.suggestEventSchedule({
+          ...details(),
+          dateRange: {
+            start: new Date(formData.rangeStart).toISOString(),
+            end: new Date(formData.rangeEnd).toISOString(),
           },
-          expectedAttendance: 150,
-          revenueProjection: 7500,
-          competitionLevel: 'low',
-          seasonalFactor: 1.2,
-          confidence: 0.89,
-        },
-        {
-          timeSlot: {
-            startDate: '2024-06-22T19:00:00Z',
-            endDate: '2024-06-22T21:00:00Z',
-          },
-          expectedAttendance: 135,
-          revenueProjection: 6750,
-          competitionLevel: 'medium',
-          seasonalFactor: 1.15,
-          confidence: 0.82,
-        },
-      ];
-      
-      setSuggestions(mockSuggestions);
+        }),
+      );
     } catch (error) {
-      console.error('Suggestion generation failed:', error);
+      setScheduleError(error instanceof Error ? error.message : 'Suggestion generation failed');
     } finally {
       setLoading(false);
     }
@@ -212,11 +198,13 @@ export default function SchedulingOptimizationPage() {
               className="w-full p-2 border rounded-md"
             >
               <option value="">Select category</option>
-              <option value="CONFERENCE">Conference</option>
-              <option value="WORKSHOP">Workshop</option>
-              <option value="NETWORKING">Networking</option>
-              <option value="CONCERT">Concert</option>
-              <option value="SPORTS">Sports</option>
+              <option value="conference">Conference</option>
+              <option value="workshop">Workshop</option>
+              <option value="meetup">Meetup</option>
+              <option value="festival">Festival</option>
+              <option value="other">Other</option>
+              <option value="concert">Concert</option>
+              <option value="sports">Sports</option>
             </select>
           </div>
           
@@ -257,8 +245,23 @@ export default function SchedulingOptimizationPage() {
               <option value="seniors">Seniors</option>
             </select>
           </div>
+          {(['rangeStart', 'rangeEnd'] as const).map((field) => (
+            <label key={field} className="block text-sm font-medium">
+              {field === 'rangeStart' ? 'Range start' : 'Range end'}
+              <input
+                type="date"
+                value={formData[field]}
+                onChange={(e) => setFormData({ ...formData, [field]: e.target.value })}
+                className="mt-2 w-full p-2 border rounded-md"
+              />
+            </label>
+          ))}
         </div>
-        
+
+        {scheduleError && (
+          <p role="alert" className="mb-4 text-sm text-red-600">{scheduleError}</p>
+        )}
+
         <div className="flex gap-4">
           <button 
             onClick={analyzeOptimalTiming} 
@@ -329,6 +332,23 @@ export default function SchedulingOptimizationPage() {
               ))}
             </ul>
           </div>
+        </div>
+      )}
+
+      {suggestions.length > 0 && (
+        <div className="bg-white rounded-lg shadow p-6">
+          <h2 className="text-xl font-semibold mb-4">Schedule Suggestions</h2>
+          <ul className="space-y-3">
+            {suggestions.map((s) => (
+              <li key={s.timeSlot.startDate} className="rounded-lg border p-3 text-sm">
+                <p className="font-medium">{formatDate(s.timeSlot.startDate)}</p>
+                <p className="text-gray-600">
+                  Expected attendance {s.expectedAttendance} · competition {s.competitionLevel} ·{' '}
+                  {Math.round(s.confidence * 100)}% confidence
+                </p>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

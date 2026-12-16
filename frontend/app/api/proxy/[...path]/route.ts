@@ -7,6 +7,15 @@ const BACKEND_ORIGIN = new URL(BACKEND_URL).origin;
 /** Top-level backend prefixes the browser is never allowed to reach via the proxy. */
 const BLOCKED_PREFIXES = ['internal'];
 
+/** Endpoints whose responses carry session tokens; only /api/auth/* may call them. */
+const TOKEN_ENDPOINTS = [
+  'auth/register',
+  'auth/login',
+  'auth/refresh',
+  'auth/wallet-verify',
+  'auth/google/callback',
+];
+
 function badRequest(message: string): NextResponse {
   return NextResponse.json({ message }, { status: 400 });
 }
@@ -54,9 +63,13 @@ function resolveUpstreamUrl(
     return null;
   }
 
-  // Re-check the block list against what will actually be requested.
-  const resolved = url.pathname.split('/').filter(Boolean);
-  if (url.origin !== BACKEND_ORIGIN || BLOCKED_PREFIXES.includes(resolved[0])) {
+  // Re-check both block lists against what will actually be requested.
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (
+    url.origin !== BACKEND_ORIGIN ||
+    BLOCKED_PREFIXES.includes(parts[0]) ||
+    TOKEN_ENDPOINTS.includes(parts.join('/').toLowerCase())
+  ) {
     return null;
   }
 

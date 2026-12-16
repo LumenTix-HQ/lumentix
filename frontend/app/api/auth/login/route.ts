@@ -67,7 +67,7 @@ export async function POST(request: NextRequest) {
   }
 
   const res = NextResponse.json(
-    { accessToken, refreshToken, user: data.user },
+    { ok: true, user: data.user },
     { status: 200 },
   );
   setAuthCookies(res, accessToken, refreshToken);

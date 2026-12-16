@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
+import { useDismiss } from '@/hooks/useDismiss';
 import { useWalletConnection } from '@/hooks/useWalletConnection';
 import { WalletType } from '@/types/wallet';
 
@@ -16,6 +17,9 @@ export const WalletButton: React.FC = () => {
   } = useWalletConnection();
 
   const [showMenu, setShowMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setShowMenu(false), []);
+  useDismiss(menuRef, showMenu, closeMenu);
 
   const handleConnect = async (walletType: WalletType) => {
     try {
@@ -37,16 +41,19 @@ export const WalletButton: React.FC = () => {
 
   if (isConnected && publicKey) {
     return (
-      <div className="relative">
+      <div className="relative" ref={menuRef}>
         <button
           onClick={() => setShowMenu(!showMenu)}
+          aria-haspopup="true"
+          aria-expanded={showMenu}
+          aria-controls="wallet-menu"
           className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
         >
           {formatPublicKey(publicKey)}
         </button>
         
         {showMenu && (
-          <div className="absolute right-0 mt-2 w-64 bg-white rounded-lg shadow-lg border border-gray-200 z-50">
+          <div id="wallet-menu" className="absolute right-0 mt-2 w-64 bg-white rounded-lg shadow-lg border border-gray-200 z-50">
             <div className="p-4 border-b border-gray-200">
               <p className="text-sm text-gray-600 mb-1">Connected Wallet</p>
               <p className="text-xs font-mono break-all">{publicKey}</p>
@@ -64,9 +71,12 @@ export const WalletButton: React.FC = () => {
   }
 
   return (
-    <div className="relative">
+    <div className="relative" ref={menuRef}>
       <button
         onClick={() => setShowMenu(!showMenu)}
+          aria-haspopup="true"
+          aria-expanded={showMenu}
+          aria-controls="wallet-menu"
         disabled={isConnecting}
         className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
       >
@@ -74,7 +84,7 @@ export const WalletButton: React.FC = () => {
       </button>
 
       {showMenu && !isConnecting && (
-        <div className="absolute right-0 mt-2 w-64 bg-white rounded-lg shadow-lg border border-gray-200 z-50">
+        <div id="wallet-menu" className="absolute right-0 mt-2 w-64 bg-white rounded-lg shadow-lg border border-gray-200 z-50">
           <div className="p-2">
             <button
               onClick={() => handleConnect(WalletType.FREIGHTER)}

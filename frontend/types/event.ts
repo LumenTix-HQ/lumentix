@@ -114,7 +114,8 @@ export interface Event {
 
 export interface EventFilters {
 	search: string;
-	categories: EventCategory[];
+	/** Category UUIDs from GET /categories. */
+	categories: string[];
 	dateFrom: string;
 	dateTo: string;
 	priceMin: string;

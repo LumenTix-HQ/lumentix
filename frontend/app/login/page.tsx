@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { safeRedirect } from '@/lib/auth/safe-redirect';
 import { useAuth } from '@/contexts/AuthContext';
 import { loginSchema, type LoginFormValues } from '@/lib/schemas/auth.schema';
 
@@ -16,10 +17,6 @@ export default function LoginPage() {
   const searchParams = useSearchParams();
   // Only allow same-site relative redirects (no open redirect to //host or http://host).
   const requestedRedirect = searchParams.get('redirect');
-  const redirectUrl =
-    requestedRedirect && requestedRedirect.startsWith('/') && !requestedRedirect.startsWith('//')
-      ? requestedRedirect
-      : '/events';
 
   const [serverError, setServerError] = useState('');
 
@@ -46,7 +43,7 @@ export default function LoginPage() {
       }
 
       await refreshUser();
-      router.push(redirectUrl);
+      router.push(safeRedirect(requestedRedirect, window.location.origin));
     } catch (err) {
       setServerError(err instanceof Error ? err.message : 'Login failed');
     }

@@ -1,7 +1,7 @@
 "use client";
 
-import {useState} from "react";
-import {EventCategory, EventStatus, EventFilters} from "@/types/event";
+import {useState, useEffect} from "react";
+import {EventStatus, EventFilters} from "@/types/event";
 
 interface FilterPanelProps {
 	filters: EventFilters;
@@ -9,8 +9,9 @@ interface FilterPanelProps {
 	activeCount: number;
 }
 
-const ALL_CATEGORIES = Object.values(EventCategory);
-const ALL_STATUSES = Object.values(EventStatus);
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+// Drafts are never listed publicly.
+const ALL_STATUSES = Object.values(EventStatus).filter((s) => s !== EventStatus.DRAFT);
 
 export default function FilterPanel({
 	filters,
@@ -18,8 +19,16 @@ export default function FilterPanel({
 	activeCount,
 }: FilterPanelProps) {
 	const [isOpen, setIsOpen] = useState(false);
+	const [categories, setCategories] = useState<{id: string; name: string}[]>([]);
 
-	const toggleCategory = (cat: EventCategory) => {
+	useEffect(() => {
+		fetch(`${API_BASE}/categories`)
+			.then((res) => (res.ok ? res.json() : []))
+			.then((data) => setCategories(Array.isArray(data) ? data : (data?.data ?? [])))
+			.catch(() => setCategories([]));
+	}, []);
+
+	const toggleCategory = (cat: string) => {
 		const updated = filters.categories.includes(cat)
 			? filters.categories.filter((c) => c !== cat)
 			: [...filters.categories, cat];
@@ -103,20 +112,20 @@ export default function FilterPanel({
 							Category
 						</label>
 						<div className="flex flex-wrap gap-2">
-							{ALL_CATEGORIES.map((cat) => {
+							{categories.map(({id, name}) => {
 								const isActive =
-									filters.categories.includes(cat);
+									filters.categories.includes(id);
 								return (
 									<button
-										key={cat}
-										onClick={() => toggleCategory(cat)}
+										key={id}
+										onClick={() => toggleCategory(id)}
 										className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all duration-200 ${
 											isActive
 												? "bg-blue-500/20 text-blue-400 border-blue-500/30"
 												: "bg-white/[0.03] text-gray-500 border-white/[0.06] hover:bg-white/[0.06] hover:text-gray-300"
 										}`}
 									>
-										{cat}
+										{name}
 									</button>
 								);
 							})}
@@ -159,51 +168,6 @@ export default function FilterPanel({
 										})
 									}
 									className="w-full px-3 py-2 bg-white/[0.04] border border-white/[0.08] rounded-lg text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500/40 transition-all [color-scheme:dark]"
-								/>
-							</div>
-						</div>
-					</div>
-
-					{/* Price range */}
-					<div className="mb-5">
-						<label className="block text-[11px] font-medium text-gray-500 uppercase tracking-wider mb-2.5">
-							Price Range (USD)
-						</label>
-						<div className="grid grid-cols-2 gap-3">
-							<div>
-								<label className="block text-[10px] text-gray-600 mb-1">
-									Min
-								</label>
-								<input
-									type="number"
-									min="0"
-									value={filters.priceMin}
-									onChange={(e) =>
-										onChange({
-											...filters,
-											priceMin: e.target.value,
-										})
-									}
-									placeholder="0"
-									className="w-full px-3 py-2 bg-white/[0.04] border border-white/[0.08] rounded-lg text-xs text-white placeholder:text-gray-700 focus:outline-none focus:ring-1 focus:ring-blue-500/40 transition-all"
-								/>
-							</div>
-							<div>
-								<label className="block text-[10px] text-gray-600 mb-1">
-									Max
-								</label>
-								<input
-									type="number"
-									min="0"
-									value={filters.priceMax}
-									onChange={(e) =>
-										onChange({
-											...filters,
-											priceMax: e.target.value,
-										})
-									}
-									placeholder="Any"
-									className="w-full px-3 py-2 bg-white/[0.04] border border-white/[0.08] rounded-lg text-xs text-white placeholder:text-gray-700 focus:outline-none focus:ring-1 focus:ring-blue-500/40 transition-all"
 								/>
 							</div>
 						</div>
