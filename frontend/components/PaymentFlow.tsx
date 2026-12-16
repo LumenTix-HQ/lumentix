@@ -147,8 +147,8 @@ export default function PaymentFlow({ eventId, ticketPrice, currency }: PaymentF
       await apiPost('/payments/confirm', { transactionHash });
       setPaymentId(intent.paymentId);
       setFlowState('polling');
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
       setFlowState('failed');
     }
   };
