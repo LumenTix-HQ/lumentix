@@ -38,6 +38,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     // This is attached to request.user on protected routes
-    return { id: payload.sub, role: payload.role.toLowerCase() };
+    return { id: payload.sub, role: String((user as any).role).toLowerCase() };
   }
 }

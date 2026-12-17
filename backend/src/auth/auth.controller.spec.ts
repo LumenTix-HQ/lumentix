@@ -14,6 +14,9 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { WalletChallenge } from './entities/wallet-challenge.entity';
+import { AuditService } from '../audit/audit.service';
+import { StellarService } from '../stellar/stellar.service';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 
 describe('AuthController', () => {
   let controller: AuthController;
@@ -54,6 +57,18 @@ describe('AuthController', () => {
           useValue: {
             send: jest.fn(),
           },
+        },
+        {
+          provide: AuditService,
+          useValue: { log: jest.fn() },
+        },
+        {
+          provide: StellarService,
+          useValue: { verifySignature: jest.fn() },
+        },
+        {
+          provide: CACHE_MANAGER,
+          useValue: { get: jest.fn(), set: jest.fn(), del: jest.fn() },
         },
         {
           provide: BruteForceService,
@@ -101,36 +116,30 @@ describe('AuthController', () => {
     expect(AuthController.prototype.login).toBeDefined();
   });
 
-  it('should reset brute force on successful login', async () => {
+  it('should return tokens from the authenticated user', async () => {
     const authService = module.get<AuthService>(AuthService);
-    const bruteForceService = module.get<BruteForceService>(BruteForceService);
-    jest
-      .spyOn(authService, 'login')
-      .mockResolvedValue({ accessToken: 'token', refreshToken: 'refresh' } as any);
+    const tokens = { access_token: 'token', refresh_token: 'refresh' };
+    jest.spyOn(authService, 'login').mockResolvedValue(tokens as any);
 
-    const loginDto = { email: 'x', password: 'y' } as unknown as any;
-    const request = { ip: '1.1.1.1' } as unknown as Request;
+    const request = {
+      user: { id: 'user-1', email: 'x', role: 'user' },
+    } as unknown as any;
 
-    const result = await controller.login(loginDto, request);
-    expect(result).toEqual({ accessToken: 'token', refreshToken: 'refresh' });
-    expect(bruteForceService.reset).toHaveBeenCalledWith('1.1.1.1');
+    await expect(controller.login(request)).resolves.toBe(tokens);
   });
 
-  it('should record failed attempt on unauthorized login', async () => {
+  it('should propagate an unauthorized login error', async () => {
     const authService = module.get<AuthService>(AuthService);
-    const bruteForceService = module.get<BruteForceService>(BruteForceService);
     jest
       .spyOn(authService, 'login')
       .mockRejectedValueOnce(new UnauthorizedException());
 
-    const loginDto = { email: 'x', password: 'y' } as unknown as any;
-    const request = { ip: '2.2.2.2' } as unknown as Request;
+    const request = {
+      user: { id: 'user-1', email: 'x', role: 'user' },
+    } as unknown as any;
 
-    await expect(controller.login(loginDto, request)).rejects.toThrow(
+    await expect(controller.login(request)).rejects.toThrow(
       UnauthorizedException,
-    );
-    expect(bruteForceService.recordFailedAttempt).toHaveBeenCalledWith(
-      '2.2.2.2',
     );
   });
 });
