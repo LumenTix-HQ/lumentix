@@ -28,6 +28,7 @@ import {
 } from '@stellar/stellar-sdk';
 import * as crypto from 'crypto';
 import { PersistedXdr, XdrStatus } from './entities/persisted-xdr.entity';
+import { assetIssuer } from './asset-issuers';
 
 export type PaymentCallback = (
   payment: Horizon.ServerApi.PaymentOperationRecord,
@@ -479,6 +480,16 @@ export class StellarService implements OnModuleDestroy {
 
   // ─── Path payment methods ────────────────────────────────────────────────
 
+  /** XLM, or a credit asset whose issuer is configured. */
+  private resolveAsset(code: string): Asset {
+    if (code.toUpperCase() === 'XLM') return Asset.native();
+    const issuer = assetIssuer(code);
+    if (!issuer) {
+      throw new BadRequestException(`Unsupported asset code "${code}".`);
+    }
+    return new Asset(code.toUpperCase(), issuer);
+  }
+
   /**
    * Find available payment paths via Horizon's strict-receive path-finding API.
    * Returns paths where the destination receives exactly `destAmount` of `destAsset`.
@@ -489,10 +500,9 @@ export class StellarService implements OnModuleDestroy {
     destAssetCode: string,
     destAmount: string,
   ): Promise<Horizon.ServerApi.PaymentPathRecord[]> {
-    const destAsset =
-      destAssetCode.toUpperCase() === 'XLM'
-        ? Asset.native()
-        : new Asset(destAssetCode, undefined);
+    // Unknown codes are a client error; checking the source too catches typos.
+    this.resolveAsset(sourceAssetCode);
+    const destAsset = this.resolveAsset(destAssetCode);
 
     const result = await this.server
       .strictReceivePaths(sourcePublicKey, destAsset, destAmount)

@@ -27,6 +27,8 @@ import { WebhooksService } from '../webhooks/webhooks.service';
 
 @Injectable()
 export class PaymentsService {
+  private readonly logger = new Logger(PaymentsService.name);
+
   constructor(
     @InjectRepository(Payment)
     private readonly paymentsRepository: Repository<Payment>,
@@ -259,8 +261,11 @@ export class PaymentsService {
             };
           }
         }
-      } catch {
+      } catch (err) {
         // Path payment info is optional; proceed without it
+        this.logger.warn(
+          `Path lookup ${sourceAsset} -> ${selectedCurrency} failed: ${(err as Error).message}`,
+        );
       }
     }
 

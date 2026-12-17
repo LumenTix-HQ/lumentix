@@ -9,7 +9,8 @@ const eventDataUrls = vi.fn((ids: string[], _base = '') => [
 
 vi.mock('@/lib/pwa/offline-events', () => ({
   precacheEventData: (urls: string[]) => precacheEventData(urls),
-  eventDataUrls: (ids: string[], base?: string) => eventDataUrls(ids, base),
+  // Forward exactly what the page passed, so the call assertion sees no extra args.
+  eventDataUrls: (...args: [string[], string?]) => eventDataUrls(...args),
 }));
 
 vi.mock('@/components/events/EventCard', () => ({

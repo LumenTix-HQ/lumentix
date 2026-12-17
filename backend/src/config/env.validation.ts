@@ -22,6 +22,8 @@ export const envValidationSchema = Joi.object({
   NETWORK_PASSPHRASE: Joi.string().required(),
   PLATFORM_PUBLIC_KEY: Joi.string().required(),
   PLATFORM_SECRET_KEY: Joi.string().required(),
+  // "CODE:ISSUER,CODE:ISSUER" for every non-XLM currency that is accepted.
+  STELLAR_ASSET_ISSUERS: Joi.string().allow('').optional(),
 
   // Redis
   // REDIS_URL takes precedence over the discrete variables when set.
