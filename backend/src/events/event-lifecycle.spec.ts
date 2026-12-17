@@ -57,7 +57,7 @@ function makeDraftEvent(overrides: Partial<Event> = {}): Event {
     startDate: new Date('2025-12-01T09:00:00Z'),
     endDate: new Date('2025-12-01T18:00:00Z'),
     ticketPrice: 50,
-    currency: 'XLM',
+    currency: 'USD',
     organizerId: ORGANIZER_ID,
     status: EventStatus.DRAFT,
     maxAttendees: 100,
@@ -198,7 +198,7 @@ describe('Event Lifecycle — creation to escrow release', () => {
       startDate: '2025-12-01T09:00:00Z',
       endDate: '2025-12-01T18:00:00Z',
       ticketPrice: 50,
-      currency: 'XLM',
+      currency: 'USD',
     };
     const draftEvent = makeDraftEvent();
 
@@ -239,6 +239,17 @@ describe('Event Lifecycle — creation to escrow release', () => {
     expect(escrowService.createEscrow).toHaveBeenCalledWith(EVENT_ID);
     expect(result.status).toBe(EventStatus.PUBLISHED);
     expect(result.escrowPublicKey).toBe(ESCROW_PUBLIC_KEY);
+  });
+
+  it('leaves the event in DRAFT when escrow creation fails', async () => {
+    const draft = { id: EVENT_ID, organizerId: ORGANIZER_ID, status: EventStatus.DRAFT };
+    jest.spyOn(eventsService, 'getEventById').mockResolvedValue(draft as never);
+    escrowService.createEscrow.mockRejectedValue(new Error('horizon down'));
+
+    await expect(
+      eventsService.publishEvent(EVENT_ID, ORGANIZER_ID),
+    ).rejects.toThrow('horizon down');
+    expect(draft.status).toBe(EventStatus.DRAFT);
   });
 
   // ── Test 3: Escrow is NOT re-created if already present on publish ────────

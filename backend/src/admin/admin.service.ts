@@ -1,3 +1,6 @@
+import { InjectQueue } from '@nestjs/bull';
+import type { Queue } from 'bull';
+import { enqueueCancelEvent } from '../events/jobs/enqueue-cancel-event';
 import { ListAuditLogsDto } from '../audit/dto/list-audit-logs.dto';
 import {
   BadRequestException,
@@ -42,6 +45,7 @@ export class AdminService {
     private readonly stellarWebhookService: StellarWebhookService,
     private readonly eventStateService: EventStateService,
     private readonly eventCacheService: EventCacheService,
+    @InjectQueue('events') private readonly eventsQueue: Queue,
   ) {}
 
   // ── Audit Logs ────────────────────────────────────────────────────────────
@@ -71,6 +75,7 @@ export class AdminService {
     event.status = EventStatus.CANCELLED;
     const saved = await this.eventRepository.save(event);
     await this.eventCacheService.invalidateCacheEntry(eventId);
+    await enqueueCancelEvent(this.eventsQueue, eventId);
     return saved;
   }
 

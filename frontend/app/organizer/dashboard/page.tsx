@@ -103,8 +103,8 @@ export default function OrganizerDashboardPage() {
       );
       setEvents(list);
       if (list.length > 0) setSelectedEvent(list[0]);
-    } catch (err: any) {
-      setError(err.message ?? 'Unknown error');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
       setLoading(false);
     }

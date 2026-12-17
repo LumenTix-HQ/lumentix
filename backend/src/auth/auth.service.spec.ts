@@ -45,6 +45,7 @@ describe('AuthService', () => {
 
   beforeEach(async () => {
     passwordResetTokenRepository = {
+      update: jest.fn(),
       create: jest.fn(),
       save: jest.fn(),
       findOne: jest.fn(),
@@ -513,6 +514,7 @@ describe('AuthService', () => {
         userId: 'user-1',
         expiresAt,
         revoked: false,
+        expiresAt: new Date(Date.now() + 3600000),
       };
       refreshTokenRepository.findOne.mockResolvedValue(tokenRecord);
       mockCompare(true);

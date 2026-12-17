@@ -118,7 +118,7 @@ describe('EscrowService', () => {
           useValue: {
             get: jest.fn((key: string) => {
               if (key === 'ESCROW_ENCRYPTION_SECRET') return ENCRYPTION_SECRET;
-              if (key === 'ESCROW_FUNDER_SECRET') return FUNDER_SECRET;
+              if (key === 'stellar.platformSecretKey') return FUNDER_SECRET;
               return undefined;
             }),
           },
@@ -192,8 +192,8 @@ describe('EscrowService', () => {
       expect(publicKey).toBe(ESCROW_PUBLIC_KEY);
     });
 
-    it('throws BadRequestException for a non-published event', async () => {
-      const event = makeEvent({ status: EventStatus.DRAFT });
+    it('throws BadRequestException for a finished event', async () => {
+      const event = makeEvent({ status: EventStatus.COMPLETED });
       const qb = makeQbMock(event);
       eventRepository.createQueryBuilder.mockReturnValue(qb);
 

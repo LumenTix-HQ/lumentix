@@ -26,6 +26,9 @@ export class MfaService {
       length: 32,
     });
 
+    if (!secret.otpauth_url) {
+      throw new BadRequestException('Could not build the authenticator URL');
+    }
     const qrCode = await QRCode.toDataURL(secret.otpauth_url);
 
     return {

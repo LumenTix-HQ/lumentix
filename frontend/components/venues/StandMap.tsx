@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { Seat } from "@/types/event";
 
 interface SeatMapProps {

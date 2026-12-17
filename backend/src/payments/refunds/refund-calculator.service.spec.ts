@@ -9,9 +9,10 @@ describe('RefundCalculatorService', () => {
   let service: RefundCalculatorService;
 
   const POLICY_DEFAULTS: RefundPolicy = {
-    fullRefundWindowHours: 48,
+    fullRefundWindowHours: 24,
     partialRefundRate: 0.5,
-    refundCutoffHours: 24,
+    refundCutoffHours: 72,
+    eventRefundCutoffHours: 24,
   };
 
   function buildService(configOverrides: Partial<Record<string, number>> = {}) {
@@ -19,6 +20,7 @@ describe('RefundCalculatorService', () => {
       FULL_REFUND_WINDOW_HOURS: POLICY_DEFAULTS.fullRefundWindowHours,
       PARTIAL_REFUND_RATE: POLICY_DEFAULTS.partialRefundRate,
       REFUND_CUTOFF_HOURS: POLICY_DEFAULTS.refundCutoffHours,
+      EVENT_REFUND_CUTOFF_HOURS: POLICY_DEFAULTS.eventRefundCutoffHours,
       ...configOverrides,
     };
 
@@ -222,6 +224,22 @@ describe('RefundCalculatorService', () => {
       expect(policy.fullRefundWindowHours).toBe(24);
       expect(policy.partialRefundRate).toBe(0.8);
       expect(policy.refundCutoffHours).toBe(12);
+    });
+  });
+
+  describe('shipped defaults', () => {
+    it.each([
+      [23, 100],
+      [30, 50],
+      [49, 50],
+    ])('refunds a %ih old purchase with %i', (age, amount) => {
+      expect(buildService().calculateRefundAmount(age, 100).refundAmount).toBe(amount);
+    });
+
+    it('closes refunds 24h before the event', () => {
+      const calculator = buildService();
+      expect(calculator.calculateRefundByEventProximity(23, 100).eligible).toBe(false);
+      expect(calculator.calculateRefundByEventProximity(25, 100).eligible).toBe(true);
     });
   });
 });

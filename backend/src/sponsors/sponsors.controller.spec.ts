@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Reflector } from '@nestjs/core';
 import { SponsorsController } from './sponsors.controller';
@@ -15,7 +16,9 @@ describe('SponsorsController', () => {
         { provide: SponsorsService, useValue: {} },
         { provide: ContributionsService, useValue: {} },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     controller = module.get<SponsorsController>(SponsorsController);
   });

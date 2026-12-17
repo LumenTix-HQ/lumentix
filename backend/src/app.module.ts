@@ -3,6 +3,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { envValidationSchema } from './config/env.validation';
+import { stellarConfig } from './stellar/stellar.config';
 import { BullModule } from '@nestjs/bull';
 import { ThrottlerModule, ThrottlerGuard, seconds } from '@nestjs/throttler';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
@@ -77,6 +78,7 @@ import { RateLimitGuard } from './common/guards/rate-limit.guard';
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
+      load: [stellarConfig],
       validationSchema: envValidationSchema,
       validationOptions: { abortEarly: false },
     }),

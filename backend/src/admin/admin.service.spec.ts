@@ -1,3 +1,4 @@
+import { getQueueToken } from '@nestjs/bull';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -43,6 +44,7 @@ describe('AdminService', () => {
   let refreshTokenRepo: { update: jest.Mock };
 
   const makeUserQueryBuilder = (result: User | null) => ({
+    expressionMap: {},
     select: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
@@ -77,6 +79,7 @@ describe('AdminService', () => {
         { provide: MailerService, useValue: {} },
         { provide: StellarWebhookService, useValue: {} },
         EventStateService,
+        { provide: getQueueToken('events'), useValue: { add: jest.fn() } },
         { provide: EventCacheService, useValue: eventCacheService },
       ],
     }).compile();

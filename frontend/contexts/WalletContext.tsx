@@ -67,6 +67,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
               publicKey,
               walletType: WalletType.FREIGHTER,
               network: stored.network,
+              balance: null,
               isLoading: false,
               error: null,
             });

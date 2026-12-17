@@ -30,8 +30,7 @@ interface PaymentIntent {
 
 export default function PaymentFlow({ eventId, ticketPrice, currency }: PaymentFlowProps) {
   const wallet = useWallet();
-  const isConnected = wallet.state?.isConnected ?? wallet.isConnected;
-  const connectWallet = wallet.state ? wallet.connectWallet : (wallet as any).connect;
+  const { isConnected, connect } = wallet;
   const { balance, hasInsufficientFunds, shortfall: getShortfall, refreshBalance } = useWalletBalance();
 
   const [flowState, setFlowState] = useState<FlowState>('idle');
@@ -40,7 +39,7 @@ export default function PaymentFlow({ eventId, ticketPrice, currency }: PaymentF
   const [taxResult, setTaxResult] = useState<TaxCalculationResult | null>(null);
 
   const { status: paymentStatus, timedOut: statusTimedOut } = usePaymentStatus(paymentId);
-  const { networkMismatch } = useWallet();
+  const { networkMismatch } = wallet;
 
   // Use tax-inclusive price for insufficiency check when tax has been calculated
   const effectivePrice = taxResult ? taxResult.totalPrice / 100 : ticketPrice;
@@ -120,7 +119,7 @@ export default function PaymentFlow({ eventId, ticketPrice, currency }: PaymentF
       setFlowState('connecting');
       announceCartUpdate('Connecting wallet…');
       try {
-        await connectWallet?.(WalletType.FREIGHTER);
+        await connect(WalletType.FREIGHTER);
       } catch {
         setError('Failed to connect wallet');
         setFlowState('idle');
@@ -128,18 +127,18 @@ export default function PaymentFlow({ eventId, ticketPrice, currency }: PaymentF
       }
     }
 
-    const state = wallet.state ?? (wallet as any);
     setFlowState('initiating');
     announceCartUpdate('Initiating payment…');
     try {
-      if (!state.publicKey || !state.walletType) {
+      const { publicKey, walletType, network } = wallet;
+      if (!publicKey || !walletType) {
         throw new Error('Connect your wallet, then try again.');
       }
       const intent = await apiPost<PaymentIntent>('/payments/intent', { eventId, currency });
       const transactionHash = await payToEscrow({
-        sourcePublicKey: state.publicKey,
-        walletType: state.walletType,
-        network: state.network,
+        sourcePublicKey: publicKey,
+        walletType,
+        network,
         destination: intent.escrowWallet,
         amount: intent.amount,
         currency: intent.currency,
@@ -148,8 +147,8 @@ export default function PaymentFlow({ eventId, ticketPrice, currency }: PaymentF
       await apiPost('/payments/confirm', { transactionHash });
       setPaymentId(intent.paymentId);
       setFlowState('polling');
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
       setFlowState('failed');
     }
   };

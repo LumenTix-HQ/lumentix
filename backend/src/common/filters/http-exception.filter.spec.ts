@@ -10,7 +10,7 @@ describe('HttpExceptionFilter', () => {
     const host = {
       switchToHttp: () => ({
         getResponse: () => ({ status: mockStatus }),
-        getRequest: () => ({ url }),
+        getRequest: () => ({ url, method: 'GET' }),
       }),
     } as unknown as ArgumentsHost;
     return { host, mockStatus, mockJson };
@@ -32,6 +32,8 @@ describe('HttpExceptionFilter', () => {
       timestamp: expect.any(String),
       path: '/test-error',
       message: 'Forbidden',
+      allMessages: ['Forbidden'],
+      method: 'GET',
       error: 'FORBIDDEN',
     });
   });
@@ -48,6 +50,8 @@ describe('HttpExceptionFilter', () => {
       timestamp: expect.any(String),
       path: '/unknown-error',
       message: 'Internal server error',
+      allMessages: ['Internal server error'],
+      method: 'GET',
       error: 'Internal Server Error',
     });
   });

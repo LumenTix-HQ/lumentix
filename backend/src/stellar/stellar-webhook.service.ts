@@ -1,9 +1,14 @@
 import {
+  Inject,
   Injectable,
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import Redis from 'ioredis';
+import { REDIS_CLIENT } from '../common/redis/redis.provider';
 import { Horizon } from '@stellar/stellar-sdk';
 import { StellarService } from './stellar.service';
 import { PaymentsService } from '../payments/payments.service';
@@ -28,6 +33,8 @@ const INITIAL_RECONNECT_DELAY_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 60_000;
 const BACKOFF_MULTIPLIER = 2;
 const MAX_RECONNECT_ATTEMPTS = 10;
+const CURSOR_KEY = 'stellar:payments:cursor';
+const DLQ_KEY = 'stellar:payments:dlq';
 
 @Injectable()
 export class StellarWebhookService implements OnModuleInit, OnModuleDestroy {
@@ -39,10 +46,10 @@ export class StellarWebhookService implements OnModuleInit, OnModuleDestroy {
   private reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
   private destroyed = false;
 
-  /**
-   * In-memory dead-letter queue.
-   * In production, replace with Bull/Redis.
-   */
+  private cursor = 'now';
+  private streamErrors = 0;
+
+  /** Dead-letter queue, mirrored to Redis so it survives restarts. */
   private readonly deadLetterQueue: DlqItem[] = [];
   private dlqProcessingInterval: NodeJS.Timeout | null = null;
 
@@ -52,14 +59,40 @@ export class StellarWebhookService implements OnModuleInit, OnModuleDestroy {
     private readonly sponsorsService: SponsorsService,
     private readonly contributionsService: ContributionsService,
     private readonly notificationService: NotificationService,
+    @Optional() private readonly dataSource?: DataSource,
+    @Optional() @Inject(REDIS_CLIENT) private readonly redis?: Redis,
   ) {}
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────
 
   onModuleInit(): void {
     this.logger.log('Starting Stellar payment stream listener');
-    this.connect();
+    if (this.redis) {
+      void this.restoreState().finally(() => this.connect());
+    } else {
+      this.connect();
+    }
     this.startDlqProcessor();
+  }
+
+  private async restoreState(): Promise<void> {
+    try {
+      this.cursor = (await this.redis!.get(CURSOR_KEY)) ?? 'now';
+      const stored = await this.redis!.get(DLQ_KEY);
+      if (stored) this.deadLetterQueue.push(...(JSON.parse(stored) as DlqItem[]));
+    } catch (err) {
+      this.logger.error('Could not restore the stream cursor and DLQ', err);
+    }
+  }
+
+  private persist(key: string, value: string): void {
+    void this.redis
+      ?.set(key, value)
+      .catch((err) => this.logger.error(`Could not persist ${key}`, err));
+  }
+
+  private persistDlq(): void {
+    this.persist(DLQ_KEY, JSON.stringify(this.deadLetterQueue));
   }
 
   onModuleDestroy(): void {
@@ -90,7 +123,8 @@ export class StellarWebhookService implements OnModuleInit, OnModuleDestroy {
 
     try {
       this.streamCloser = this.stellarService.streamPayments(
-        (payment) => void this.handlePayment(payment),
+        (payment) => void this.onStreamPayment(payment),
+        { cursor: this.cursor, onError: () => this.onStreamError() },
       );
 
       // Reset backoff and failure counter on successful connection
@@ -119,6 +153,45 @@ export class StellarWebhookService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async onStreamPayment(
+    payment: Horizon.ServerApi.PaymentOperationRecord,
+  ): Promise<void> {
+    this.streamErrors = 0;
+    await this.handlePayment(payment);
+    // Advance only after handling, so a crash replays instead of skipping.
+    if (payment.paging_token) {
+      this.cursor = payment.paging_token;
+      this.persist(CURSOR_KEY, this.cursor);
+    }
+  }
+
+  private onStreamError(): void {
+    // Ignore repeats while a reconnect is already pending.
+    if (this.destroyed || !this.streamCloser) return;
+    this.closeStream();
+    this.clearReconnectTimer();
+    const delay = Math.min(
+      INITIAL_RECONNECT_DELAY_MS * BACKOFF_MULTIPLIER ** this.streamErrors,
+      MAX_RECONNECT_DELAY_MS,
+    );
+    this.streamErrors += 1;
+    this.logger.warn(`Stellar stream error, reconnecting in ${delay}ms`);
+    this.reconnectTimer = setTimeout(() => this.connect(), delay);
+  }
+
+  /** True unless the destination is known not to be one of our escrow accounts. */
+  private async isEscrowDestination(account: string): Promise<boolean> {
+    if (!this.dataSource) return true;
+    if (account === process.env.ESCROW_WALLET_PUBLIC_KEY) return true;
+    const rows: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM events WHERE "escrowPublicKey" = $1
+       UNION ALL SELECT 1 FROM event_series WHERE "escrowPublicKey" = $1
+       LIMIT 1`,
+      [account],
+    );
+    return rows.length > 0;
+  }
+
   private closeStream(): void {
     if (this.streamCloser) {
       this.streamCloser();
@@ -132,10 +205,9 @@ export class StellarWebhookService implements OnModuleInit, OnModuleDestroy {
     this.clearReconnectTimer();
 
     const delay = Math.min(
-      INITIAL_RECONNECT_DELAY_MS * Math.pow(BACKOFF_MULTIPLIER, this.reconnectAttempts),
+      INITIAL_RECONNECT_DELAY_MS * Math.pow(BACKOFF_MULTIPLIER, this.reconnectAttempts - 1),
       MAX_RECONNECT_DELAY_MS,
     );
-    this.reconnectAttempts++;
     this.logger.warn(`Scheduling Stellar stream reconnect in ${delay}ms (attempt ${this.reconnectAttempts})`);
 
     this.reconnectTimer = setTimeout(() => {
@@ -175,6 +247,7 @@ export class StellarWebhookService implements OnModuleInit, OnModuleDestroy {
       enqueuedAt: new Date().toISOString(),
       lastError: reason,
     });
+    this.persistDlq();
   }
 
   /** Periodically retry parked items, giving up after DLQ_MAX_RETRIES. */
@@ -229,6 +302,7 @@ export class StellarWebhookService implements OnModuleInit, OnModuleDestroy {
       item.enqueuedAt = new Date().toISOString();
       this.deadLetterQueue.push(item);
     }
+    this.persistDlq();
   }
 
   // ─── Payment handler ──────────────────────────────────────────────────────
@@ -252,6 +326,10 @@ export class StellarWebhookService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn('Payment record has no transaction_hash, skipping');
       return;
     }
+
+    const record = payment as unknown as { to?: string; account?: string };
+    const destination = record.to ?? record.account;
+    if (destination && !(await this.isEscrowDestination(destination))) return;
 
     // Try payment confirmation first, then sponsor confirmation
     const confirmed =

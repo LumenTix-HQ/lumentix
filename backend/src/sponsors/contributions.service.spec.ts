@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/require-await */
 import { Test, TestingModule } from '@nestjs/testing';
 import { ContributionsService } from './contributions.service';
@@ -71,7 +72,9 @@ describe('ContributionsService', () => {
           useValue: { queueSponsorConfirmedEmail: jest.fn() },
         },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     service = module.get<ContributionsService>(ContributionsService);
     contributionRepo = module.get(getRepositoryToken(SponsorContribution));

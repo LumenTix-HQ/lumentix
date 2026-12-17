@@ -118,7 +118,7 @@ export default function ForgotPasswordPage() {
             </div>
           ) : (
             // Form State
-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
+            <form method="post" onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
               {serverError && (
                 <div className="bg-red-500/10 border border-red-500/20 text-red-400 px-4 py-3 rounded-xl text-sm">
                   {serverError}

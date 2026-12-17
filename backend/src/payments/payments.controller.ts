@@ -4,7 +4,6 @@ import {
   ForbiddenException,
   Get,
   Headers,
-  HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,

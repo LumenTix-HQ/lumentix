@@ -48,8 +48,13 @@ describe('EventStateService', () => {
       ).toThrow(BadRequestException);
     });
 
-    it('rejects completed → any status', () => {
-      for (const next of Object.values(EventStatus)) {
+    it('allows completed → archived only', () => {
+      expect(() =>
+        service.validateTransition(EventStatus.COMPLETED, EventStatus.ARCHIVED),
+      ).not.toThrow();
+      for (const next of Object.values(EventStatus).filter(
+        (s) => s !== EventStatus.ARCHIVED,
+      )) {
         expect(() =>
           service.validateTransition(
             EventStatus.COMPLETED,
@@ -87,7 +92,7 @@ describe('EventStateService', () => {
 
     it('mentions terminal state when no transitions are allowed', () => {
       try {
-        service.validateTransition(EventStatus.COMPLETED, EventStatus.DRAFT);
+        service.validateTransition(EventStatus.CANCELLED, EventStatus.DRAFT);
       } catch (e) {
         expect(e.message).toContain('terminal');
       }

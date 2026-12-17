@@ -90,13 +90,13 @@ export class DynamicQrController {
     const result = await this.dynamicQrService.validateTimeOtp(
       dto.ticketId,
       dto.otp,
-      dto.validatorTimestampMs,
+      req.user,
       validatorIp,
     );
 
     return {
-      message: result.valid ? 'OTP is valid' : result.message,
       ...result,
+      message: result.valid ? 'OTP is valid' : result.message,
     };
   }
 

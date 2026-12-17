@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 /* eslint-disable @typescript-eslint/unbound-method */
 import { Test, TestingModule } from '@nestjs/testing';
 import { UnauthorizedException } from '@nestjs/common';
@@ -102,7 +103,9 @@ describe('AuthController', () => {
           },
         },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     controller = module.get<AuthController>(AuthController);
   });
@@ -141,5 +144,16 @@ describe('AuthController', () => {
     await expect(controller.login(request)).rejects.toThrow(
       UnauthorizedException,
     );
+  it('logs in the user the guard authenticated', async () => {
+    const authService = module.get<AuthService>(AuthService);
+    jest
+      .spyOn(authService, 'login')
+      .mockResolvedValue({ accessToken: 'token', refreshToken: 'refresh' } as any);
+
+    const user = { id: 'u1' };
+    const result = await controller.login({ user } as any);
+
+    expect(authService.login).toHaveBeenCalledWith(user);
+    expect(result).toEqual({ accessToken: 'token', refreshToken: 'refresh' });
   });
 });

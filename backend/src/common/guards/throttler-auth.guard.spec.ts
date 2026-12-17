@@ -38,6 +38,8 @@ describe('ThrottlerGuard on auth routes', () => {
           useValue: { reset: jest.fn(), recordFailedAttempt: jest.fn(), isLocked: jest.fn().mockResolvedValue(false) },
         },
         BruteForceGuard,
+        // APP_GUARD registrations cannot be looked up by class.
+        ThrottlerGuard,
       ],
     }).compile();
 

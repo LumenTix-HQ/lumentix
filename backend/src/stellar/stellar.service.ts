@@ -24,10 +24,11 @@ import {
   BASE_FEE,
   Operation,
   Asset,
-  Memo,
 } from '@stellar/stellar-sdk';
 import * as crypto from 'crypto';
+import { toMemo } from './memo';
 import { PersistedXdr, XdrStatus } from './entities/persisted-xdr.entity';
+import { assetIssuer } from './asset-issuers';
 
 export type PaymentCallback = (
   payment: Horizon.ServerApi.PaymentOperationRecord,
@@ -206,18 +207,22 @@ export class StellarService implements OnModuleDestroy {
     return memo;
   }
 
-  streamPayments(callback: PaymentCallback): () => void {
+  streamPayments(
+    callback: PaymentCallback,
+    options: { cursor?: string; onError?: (error: unknown) => void } = {},
+  ): () => void {
     this.logger.debug('streamPayments: opening stream');
 
     const close = this.server
       .payments()
-      .cursor('now')
+      .cursor(options.cursor ?? 'now')
       .stream({
         onmessage: (payment) => {
           callback(payment as Horizon.ServerApi.PaymentOperationRecord);
         },
         onerror: (error) => {
           this.logger.error('streamPayments error', error);
+          options.onError?.(error);
         },
       });
 
@@ -479,6 +484,16 @@ export class StellarService implements OnModuleDestroy {
 
   // ─── Path payment methods ────────────────────────────────────────────────
 
+  /** XLM, or a credit asset whose issuer is configured. */
+  private resolveAsset(code: string): Asset {
+    if (code.toUpperCase() === 'XLM') return Asset.native();
+    const issuer = assetIssuer(code);
+    if (!issuer) {
+      throw new BadRequestException(`Unsupported asset code "${code}".`);
+    }
+    return new Asset(code.toUpperCase(), issuer);
+  }
+
   /**
    * Find available payment paths via Horizon's strict-receive path-finding API.
    * Returns paths where the destination receives exactly `destAmount` of `destAsset`.
@@ -489,10 +504,9 @@ export class StellarService implements OnModuleDestroy {
     destAssetCode: string,
     destAmount: string,
   ): Promise<Horizon.ServerApi.PaymentPathRecord[]> {
-    const destAsset =
-      destAssetCode.toUpperCase() === 'XLM'
-        ? Asset.native()
-        : new Asset(destAssetCode, undefined);
+    // Unknown codes are a client error; checking the source too catches typos.
+    this.resolveAsset(sourceAssetCode);
+    const destAsset = this.resolveAsset(destAssetCode);
 
     const result = await this.server
       .strictReceivePaths(sourcePublicKey, destAsset, destAmount)
@@ -537,7 +551,7 @@ export class StellarService implements OnModuleDestroy {
           path: params.path,
         }),
       )
-      .addMemo(Memo.text(params.memo))
+      .addMemo(toMemo(params.memo))
       .setTimeout(30)
       .build();
 

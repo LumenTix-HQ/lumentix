@@ -9,6 +9,7 @@ import {
 export type TicketStatus = 'valid' | 'used' | 'refunded' | 'expired' | 'cancelled';
 
 @Index(['eventId', 'status'])
+@Index(['paymentId', 'eventId'], { unique: true })
 @Entity({ name: 'tickets' })
 export class TicketEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -25,9 +26,12 @@ export class TicketEntity {
   @Column({ type: 'varchar', length: 32 })
   assetCode!: string;
 
-  @Index({ unique: true })
   @Column({ type: 'varchar', length: 128 })
   transactionHash!: string;
+
+  /** One payment may cover several events (season pass), one ticket each. */
+  @Column({ type: 'uuid', nullable: true })
+  paymentId!: string | null;
 
   @Index()
   @Column({ type: 'varchar', length: 16, default: 'valid' })
@@ -76,6 +80,13 @@ export class TicketEntity {
     toPublicKey?: string | null;
     transactionHash?: string | null;
   }>;
+
+  /** Recipient recorded at initiate time and consumed by confirm. */
+  @Column({ type: 'jsonb', nullable: true })
+  pendingTransfer!: {
+    recipientUserId: string;
+    recipientPublicKey: string;
+  } | null;
 
   @CreateDateColumn()
   createdAt!: Date;

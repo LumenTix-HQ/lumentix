@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 import { Test, TestingModule } from '@nestjs/testing';
 import { TransactionsService } from './transactions.service';
 import { CurrenciesService } from '../currencies/currencies.service';
@@ -29,7 +30,9 @@ describe('TransactionsService', () => {
           },
         },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     service = module.get<TransactionsService>(TransactionsService);
   });

@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -55,7 +56,9 @@ describe('SchedulingService', () => {
           useValue: mockRegistrationRepository,
         },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     service = module.get<SchedulingService>(SchedulingService);
     eventRepository = module.get<Repository<Event>>(getRepositoryToken(Event));

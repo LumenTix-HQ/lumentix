@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { usePaymentHistory, type PaymentRecord } from '@/hooks/usePaymentHistory';
 import dynamic from 'next/dynamic';

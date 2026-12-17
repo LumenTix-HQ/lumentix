@@ -8,6 +8,22 @@ describe('BruteForceService', () => {
     set: jest.fn(),
     get: jest.fn(),
     del: jest.fn(),
+    multi: jest.fn(),
+  };
+  // multi() queues the commands; exec() runs them through the mocks above.
+  const pipeline = () => {
+    const queued: Array<() => unknown> = [];
+    const chain = {
+      incr: (key: string) => (queued.push(() => redisMock.incr(key)), chain),
+      expire: (...args: unknown[]) =>
+        (queued.push(() => redisMock.expire(...args)), chain),
+      exec: async () => {
+        const results = [];
+        for (const run of queued) results.push([null, await run()]);
+        return results;
+      },
+    };
+    return chain;
   };
   const configServiceMock = {
     get: jest.fn().mockImplementation((key: string, defaultValue: number) => {
@@ -20,6 +36,7 @@ describe('BruteForceService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    redisMock.multi.mockImplementation(pipeline);
     service = new BruteForceService(redisMock as any, configServiceMock as any);
   });
 
@@ -76,15 +93,17 @@ describe('BruteForceService', () => {
     expect(redisMock.expire).toHaveBeenCalledWith(
       'bruteforce:attempts:5.6.7.8',
       900,
+      'NX',
     );
   });
 
-  it('does not set TTL on subsequent attempts', async () => {
+  it('never extends the window on subsequent attempts', async () => {
     redisMock.incr.mockResolvedValueOnce(2);
 
     await service.recordFailedAttempt('5.6.7.8');
 
-    expect(redisMock.expire).not.toHaveBeenCalled();
+    // NX: Redis only applies the TTL when the key has none yet.
+    expect(redisMock.expire).toHaveBeenCalledWith(expect.any(String), 900, 'NX');
   });
 
   it('does not lock before max attempts threshold', async () => {

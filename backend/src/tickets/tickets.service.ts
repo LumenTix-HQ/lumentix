@@ -11,10 +11,12 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, IsNull, Repository } from 'typeorm';
+import { DataSource, In, Raw, Repository } from 'typeorm';
 import * as qrcode from 'qrcode';
 
 import { TicketEntity } from './entities/ticket.entity';
+import { assertTransferable } from './transfer-guard';
+import { GiftStatus, TicketGift } from './gifting/ticket-gift.entity';
 import { TicketSigningService } from './ticket-signing.service';
 import { TicketPdfService } from './ticket-pdf.service';
 import { IssueTicketResponseDto } from './dto/issue-ticket-response.dto';
@@ -113,7 +115,7 @@ export class TicketsService {
     const queryBuilder = this.ticketRepo
       .createQueryBuilder('ticket')
       .leftJoinAndMapOne('ticket.event', Event, 'event', 'event.id = ticket.eventId')
-      .leftJoinAndMapOne('ticket.payment', Payment, 'payment', 'payment.transactionHash = ticket.transactionHash')
+      .leftJoinAndMapOne('ticket.payment', Payment, 'payment', 'payment.id = ticket.paymentId')
       .where('ticket.ownerId = :ownerId', { ownerId })
       .orderBy('ticket.createdAt', 'DESC');
 
@@ -171,27 +173,34 @@ export class TicketsService {
       // Batch-fetch existing tickets for all events in this series
       const eventIds = events.map((e) => e.id);
       const existingTickets = await this.ticketRepo.find({
-        where: eventIds.map((eventId) => ({
-          transactionHash: payment.transactionHash ?? IsNull(),
-          eventId,
-        })),
+        where: eventIds.map((eventId) => ({ paymentId: payment.id, eventId })),
       });
       const existingByEventId = new Map(existingTickets.map((t) => [t.eventId, t]));
 
+      const missing = events.filter((e) => !existingByEventId.has(e.id));
+      const created = await this.dataSource.transaction((em) =>
+        em.save(
+          missing.map((event) =>
+            this.ticketRepo.create({
+              eventId: event.id,
+              ownerId: payment.userId,
+              paymentId: payment.id,
+              ownerPublicKey: user.stellarPublicKey ?? null,
+              assetCode: payment.currency,
+              transactionHash: payment.transactionHash!,
+              status: 'valid',
+            }),
+          ),
+        ),
+      );
+      const createdByEventId = new Map(created.map((t) => [t.eventId, t]));
+
       const tickets: TicketEntity[] = [];
       for (const event of events) {
-        let ticket = existingByEventId.get(event.id) ?? null;
+        const ticket = (existingByEventId.get(event.id) ??
+          createdByEventId.get(event.id))!;
 
-        if (!ticket) {
-          ticket = this.ticketRepo.create({
-            eventId: event.id,
-            ownerId: payment.userId,
-            assetCode: payment.currency,
-            transactionHash: payment.transactionHash,
-            status: 'valid',
-          });
-          ticket = await this.ticketRepo.save(ticket);
-
+        if (createdByEventId.has(event.id)) {
           const signature = this.ticketSigningService.sign(ticket.id);
           const qrPayload = JSON.stringify({ ticketId: ticket.id, signature });
           const qrCodeDataUrl = await qrcode.toDataURL(qrPayload);
@@ -250,13 +259,15 @@ export class TicketsService {
       }
 
       let ticket = await this.ticketRepo.findOne({
-        where: { transactionHash: payment.transactionHash, eventId: payment.eventId as string },
+        where: { paymentId: payment.id, eventId: payment.eventId as string },
       });
 
       if (!ticket) {
         ticket = this.ticketRepo.create({
           eventId: payment.eventId as string,
           ownerId: payment.userId,
+          paymentId: payment.id,
+          ownerPublicKey: user.stellarPublicKey ?? null,
           assetCode: payment.currency,
           transactionHash: payment.transactionHash,
           status: 'valid',
@@ -521,12 +532,6 @@ export class TicketsService {
       throw new ForbiddenException('You do not own this ticket');
     }
 
-    if (ticket.status !== 'valid') {
-      throw new BadRequestException(
-        `Ticket cannot be transferred (status: ${ticket.status})`,
-      );
-    }
-
     // Prevent double-transfer by checking transfer history for this recipient
     const alreadyTransferred = ticket.transferHistory?.some(
       (h) => h.to === dto.recipientUserId,
@@ -541,9 +546,11 @@ export class TicketsService {
     const event = await this.eventRepo.findOne({ where: { id: ticket.eventId } });
     if (!event) throw new NotFoundException('Associated event not found');
 
-    if (new Date(event.startDate) <= new Date()) {
+    assertTransferable(ticket, requesterId, event);
+    await this.assertNoGiftInFlight(ticketId);
+    if (!ticket.ownerPublicKey) {
       throw new BadRequestException(
-        'Cannot transfer a ticket after the event has started',
+        'This ticket has no owner wallet on file. Link a Stellar wallet first.',
       );
     }
 
@@ -558,11 +565,17 @@ export class TicketsService {
     }
 
     const xdr = await this.stellarService.buildTicketTransferXdr({
-      sourcePublicKey: ticket.ownerPublicKey as string,
+      sourcePublicKey: ticket.ownerPublicKey,
       destPublicKey: dto.recipientPublicKey,
       assetCode: ticket.assetCode,
       assetIssuer: event.escrowPublicKey as string,
     });
+
+    ticket.pendingTransfer = {
+      recipientUserId: recipient.id,
+      recipientPublicKey: dto.recipientPublicKey,
+    };
+    await this.ticketRepo.save(ticket);
 
     return { xdr };
   }
@@ -579,12 +592,27 @@ export class TicketsService {
       throw new ForbiddenException('You do not own this ticket');
     }
 
+    const pending = ticket.pendingTransfer;
+    if (!pending) {
+      throw new BadRequestException('No transfer is pending for this ticket');
+    }
+    const reused = await this.ticketRepo.count({
+      where: {
+        transferHistory: Raw((column) => `${column} @> :entry::jsonb`, {
+          entry: JSON.stringify([{ transactionHash: dto.transactionHash }]),
+        }),
+      },
+    });
+    if (reused > 0) {
+      throw new BadRequestException('This transaction has already been used');
+    }
+
     const tx = await this.stellarService.getTransaction(dto.transactionHash);
 
     const event = await this.eventRepo.findOne({ where: { id: ticket.eventId } });
     if (!event) throw new NotFoundException('Associated event not found');
 
-    const recipient = await this.userRepo.findOne({ where: { id: ticket.transferHistory[ticket.transferHistory.length - 1].to } });
+    const recipient = await this.userRepo.findOne({ where: { id: pending.recipientUserId } });
     if (!recipient) throw new NotFoundException('Recipient user not found');
 
     // ── Validate On-Chain Transaction ────────────────────────────────────────
@@ -630,6 +658,7 @@ export class TicketsService {
     const saved = await this.dataSource.transaction(async (em) => {
       ticket.ownerId = recipient.id;
       ticket.ownerPublicKey = recipient.stellarPublicKey;
+      ticket.pendingTransfer = null;
       ticket.transferHistory = [
         ...(ticket.transferHistory ?? []),
         {
@@ -660,6 +689,15 @@ export class TicketsService {
     return saved;
   }
 
+  private async assertNoGiftInFlight(ticketId: string): Promise<void> {
+    const gift = await this.dataSource.getRepository(TicketGift).findOne({
+      where: { ticketId, status: In([GiftStatus.WRAPPED, GiftStatus.SCHEDULED]) },
+    });
+    if (gift) {
+      throw new BadRequestException('This ticket has a gift in flight');
+    }
+  }
+
   /**
    * Validates a batch of ticket transfers to different recipients.
    */
@@ -684,11 +722,16 @@ export class TicketsService {
         errors.push(`Ticket ${item.ticketId} not found.`);
         continue;
       }
-      if (ticket.ownerId !== senderUserId) {
-        errors.push(`Sender does not own ticket ${item.ticketId}.`);
+      const event = await this.eventRepo.findOne({ where: { id: ticket.eventId } });
+      try {
+        if (!event) throw new NotFoundException('Associated event not found');
+        assertTransferable(ticket, senderUserId, event);
+        await this.assertNoGiftInFlight(ticket.id);
+      } catch (err) {
+        errors.push(`Ticket ${item.ticketId}: ${(err as Error).message}`);
       }
-      if (ticket.status !== 'valid') {
-        errors.push(`Ticket ${item.ticketId} is not valid for transfer.`);
+      if (item.recipientUserId === senderUserId) {
+        errors.push(`Ticket ${item.ticketId} cannot be transferred to yourself.`);
       }
       const recipient = await this.userRepo.findOne({ where: { id: item.recipientUserId } });
       if (!recipient) {
@@ -764,9 +807,13 @@ export class TicketsService {
       if (!recipient) continue;
 
       ticket.ownerId = recipient.id;
-      if (recipient.stellarPublicKey) {
-        ticket.ownerPublicKey = recipient.stellarPublicKey;
-      }
+      // Never leave the sender's wallet or listing on the new owner's ticket.
+      ticket.ownerPublicKey = recipient.stellarPublicKey ?? null;
+      ticket.pendingTransfer = null;
+      ticket.isListed = false;
+      ticket.listingPrice = null;
+      ticket.listingCurrency = null;
+      ticket.listedAt = null;
       ticket.transferHistory = [
         ...(ticket.transferHistory ?? []),
         {

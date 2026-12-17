@@ -31,10 +31,10 @@ export class Venue {
   @Column({ length: 500 })
   address: string;
 
-  @Column({ length: 100, nullable: true })
+  @Column({ type: 'varchar', length: 100, nullable: true })
   city: string | null;
 
-  @Column({ length: 100, nullable: true })
+  @Column({ type: 'varchar', length: 100, nullable: true })
   country: string | null;
 
   @Column({ type: 'int', nullable: true })
