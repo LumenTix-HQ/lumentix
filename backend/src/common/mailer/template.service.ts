@@ -1,11 +1,12 @@
 
-import { Injectable, OnModuleInit, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, InternalServerErrorException } from '@nestjs/common';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as handlebars from 'handlebars';
 
 @Injectable()
 export class TemplateService implements OnModuleInit {
+  private readonly logger = new Logger(TemplateService.name);
   private templates: Map<string, Handlebars.TemplateDelegate> = new Map();
   private baseTemplate: Handlebars.TemplateDelegate;
 
@@ -30,6 +31,10 @@ export class TemplateService implements OnModuleInit {
         }
       }
     } catch (error) {
+      this.logger.error(
+        `Failed to load email templates from ${templatesDir}`,
+        error instanceof Error ? error.stack : String(error),
+      );
       throw new InternalServerErrorException('Failed to load email templates.');
     }
   }

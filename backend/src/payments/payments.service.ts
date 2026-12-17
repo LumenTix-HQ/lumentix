@@ -24,6 +24,7 @@ import { User } from '../users/entities/user.entity';
 import { ConfirmPaymentDto } from './dto/confirm-payment.dto';
 import { EscrowService } from './services/escrow.service';
 import { WebhooksService } from '../webhooks/webhooks.service';
+import { isExpectedAsset } from '../stellar/asset-issuers';
 
 @Injectable()
 export class PaymentsService {
@@ -163,6 +164,7 @@ export class PaymentsService {
         return {
           paymentId: existing.id,
           memo: existing.id,
+          memoType: 'hash' as const,
           amount: Number(existing.amount),
           currency: existing.currency,
           escrowWallet: event.escrowPublicKey,
@@ -272,6 +274,7 @@ export class PaymentsService {
     return {
       paymentId: saved.id,
       memo: saved.id,
+      memoType: 'hash' as const,
       amount: Number(saved.amount),
       currency: saved.currency,
       escrowWallet: event.escrowPublicKey,
@@ -321,6 +324,7 @@ export class PaymentsService {
         return {
           paymentId: existing.id,
           memo: existing.id,
+          memoType: 'hash' as const,
           amount: Number(existing.amount),
           currency: existing.currency,
           escrowWallet: series.escrowPublicKey,
@@ -359,6 +363,7 @@ export class PaymentsService {
     return {
       paymentId: saved.id,
       memo: saved.id,
+      memoType: 'hash' as const,
       amount: Number(saved.amount),
       currency: saved.currency,
       escrowWallet: series.escrowPublicKey,
@@ -447,8 +452,7 @@ export class PaymentsService {
       );
     }
 
-    const assetCode = this.extractAssetCode(matchingOperation);
-    if (assetCode !== payment.currency.toUpperCase()) {
+    if (!isExpectedAsset(matchingOperation, payment.currency)) {
       throw new BadRequestException(
         'Payment asset does not match expected currency',
       );
@@ -576,19 +580,15 @@ export class PaymentsService {
       };
 
       return (payload._embedded?.records ?? []).filter(
-        (operation) => operation.type === 'payment',
+        // For path payments, amount and asset_* describe what arrived.
+        (operation) =>
+          ['payment', 'path_payment_strict_receive', 'path_payment_strict_send'].includes(
+            operation.type,
+          ),
       );
     } catch {
       return [];
     }
-  }
-
-  private extractAssetCode(operation: PaymentOperation): string {
-    if (operation.asset_type === 'native') {
-      return 'XLM';
-    }
-
-    return (operation.asset_code ?? '').toUpperCase();
   }
 
   private async markFailed(payment: Payment, reason: string): Promise<void> {

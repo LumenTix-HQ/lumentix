@@ -8,6 +8,7 @@ import {
   Operation,
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
+import { uuidMemoHex } from "./stellar/escrow-payment";
 
 export class StellarService {
   private server: Horizon.Server;
@@ -31,6 +32,7 @@ export class StellarService {
     destinationAddress: string,
     amount: string,
     memo?: string,
+    memoType: "text" | "hash" = "text",
   ) {
     const keypair = Keypair.fromSecret(sourceSecretKey);
     const sourceAccount = await this.loadAccount(keypair.publicKey());
@@ -47,7 +49,9 @@ export class StellarService {
     );
 
     if (memo) {
-      transaction.addMemo(Memo.text(memo));
+      transaction.addMemo(
+        memoType === "hash" ? Memo.hash(uuidMemoHex(memo)) : Memo.text(memo),
+      );
     }
 
     return transaction.setTimeout(30).build();

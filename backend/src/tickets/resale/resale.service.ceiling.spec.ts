@@ -39,6 +39,7 @@ describe('ResaleService price ceilings', () => {
       {} as never,
       {} as never,
       { store: { keys: jest.fn().mockResolvedValue([]) }, del: jest.fn() } as never,
+      {} as never,
     );
     jest.spyOn(service as never, 'invalidateMarketplaceCache').mockResolvedValue(undefined as never);
   });
