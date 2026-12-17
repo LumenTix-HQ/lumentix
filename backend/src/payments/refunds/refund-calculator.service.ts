@@ -5,6 +5,7 @@ export interface RefundPolicy {
   fullRefundWindowHours: number;
   partialRefundRate: number;
   refundCutoffHours: number;
+  eventRefundCutoffHours: number;
 }
 
 export interface RefundCalculationResult {
@@ -27,6 +28,9 @@ export class RefundCalculatorService {
       ),
       refundCutoffHours: Number(
         this.configService.get<number>('REFUND_CUTOFF_HOURS', 72),
+      ),
+      eventRefundCutoffHours: Number(
+        this.configService.get<number>('EVENT_REFUND_CUTOFF_HOURS', 24),
       ),
     };
   }
@@ -111,7 +115,7 @@ export class RefundCalculatorService {
       return { eligible: false, reason: 'Invalid event start time.', refundAmount: 0 };
     }
 
-    if (hoursToEvent < this.policy.refundCutoffHours) {
+    if (hoursToEvent < this.policy.eventRefundCutoffHours) {
       return {
         eligible: false,
         reason: 'Too close to event start',

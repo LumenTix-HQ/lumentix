@@ -99,6 +99,15 @@ export class InsurancePolicyDto {
     example: '2025-09-15T09:00:00.000Z',
   })
   updatedAt: Date;
+
+  /** Present on purchase: how to pay the premium. */
+  paymentIntent?: {
+    destination: string;
+    amount: number;
+    currency: string;
+    memo: string;
+    memoType: 'hash';
+  };
 }
 
 export class InsurancePoolDto {

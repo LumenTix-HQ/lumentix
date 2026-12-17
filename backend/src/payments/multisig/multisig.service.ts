@@ -1,4 +1,5 @@
 import { verifyStellarSignature } from './stellar-signature';
+import { approvalMessage } from './approval-message';
 import {
   Injectable,
   BadRequestException,
@@ -60,6 +61,7 @@ export class MultisigService {
       currency: dto.currency || 'XLM',
       requiredSignatures: dto.requiredSignatures || 2,
       signatures: {},
+      nonce: crypto.randomBytes(16).toString('hex'),
       status: PayoutStatus.PENDING,
     });
 
@@ -112,9 +114,8 @@ export class MultisigService {
       );
     }
 
-    // The signed payload is the payout ID — coordinator must sign the exact payoutId
     const isValid = this.verifyEd25519Signature(
-      payoutId,
+      approvalMessage(payout),
       signatureHex,
       coordinatorPublicKey,
     );
@@ -127,13 +128,31 @@ export class MultisigService {
       );
     }
 
-    payout.signatures[coordinatorId] = signatureHex;
-
-    if (Object.keys(payout.signatures).length >= payout.requiredSignatures) {
-      payout.status = PayoutStatus.APPROVED;
-    }
-
-    const saved = await this.payoutRepository.save(payout);
+    // Append under a row lock so concurrent approvals cannot overwrite each other.
+    const saved = await this.payoutRepository.manager.transaction(
+      async (manager) => {
+        const locked = await manager.findOne(MultisigPayout, {
+          where: { id: payoutId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!locked || locked.status !== PayoutStatus.PENDING) {
+          throw new ConflictException('Payout is no longer awaiting approval');
+        }
+        if (locked.signatures[coordinatorId]) {
+          throw new ConflictException(
+            `Coordinator ${coordinatorId} has already approved`,
+          );
+        }
+        locked.signatures = {
+          ...locked.signatures,
+          [coordinatorId]: signatureHex,
+        };
+        if (Object.keys(locked.signatures).length >= locked.requiredSignatures) {
+          locked.status = PayoutStatus.APPROVED;
+        }
+        return manager.save(locked);
+      },
+    );
 
     await this.auditService.log({
       action: AuditAction.PAYOUT_APPROVED,
@@ -175,28 +194,28 @@ export class MultisigService {
       throw new NotFoundException('Event or escrow secret not found');
     }
 
-    try {
-      let txHash: string;
+    // Claim before sending: only one caller can flip APPROVED -> EXECUTING.
+    const claim = await this.payoutRepository.update(
+      { id: payoutId, status: PayoutStatus.APPROVED },
+      { status: PayoutStatus.EXECUTING },
+    );
+    if (claim.affected !== 1) {
+      throw new ConflictException('Payout is already being executed');
+    }
 
+    try {
       const escrowSecret = await this.escrowService.decryptEscrowSecret(
         event.escrowSecretEncrypted,
       );
 
-      if (payout.currency.toUpperCase() === 'XLM') {
-        const result = await this.stellarService.releaseEscrowFunds(
-          escrowSecret,
-          payout.organizerWallet,
-        );
-        txHash = result.hash;
-      } else {
-        const result = await this.stellarService.sendPayment(
-          escrowSecret,
-          payout.organizerWallet,
-          payout.amount,
-          payout.currency,
-        );
-        txHash = result.hash;
-      }
+      // Send exactly the amount that was signed, not the whole escrow.
+      const result = await this.stellarService.sendPayment(
+        escrowSecret,
+        payout.organizerWallet,
+        payout.amount,
+        payout.currency,
+      );
+      const txHash = result.hash;
 
       payout.status = PayoutStatus.EXECUTED;
       payout.transactionHash = txHash;
@@ -212,8 +231,15 @@ export class MultisigService {
       return saved;
     } catch (error) {
       this.logger.error(`Payout execution failed: ${error.message}`, error);
-      payout.status = PayoutStatus.FAILED;
-      await this.payoutRepository.save(payout);
+      // Only a 4xx from Horizon proves nothing was sent. On anything else the
+      // payout stays EXECUTING for an operator to check on-chain.
+      const status = error.response?.status;
+      if (typeof status === 'number' && status >= 400 && status < 500) {
+        await this.payoutRepository.update(
+          { id: payoutId },
+          { status: PayoutStatus.APPROVED },
+        );
+      }
 
       await this.auditService.log({
         action: AuditAction.PAYOUT_FAILED,

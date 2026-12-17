@@ -1,4 +1,7 @@
-import { assertPublicHttpsUrl } from '../../common/security/safe-url';
+import {
+  assertPublicHttpsUrl,
+  publicOnlyHttpsAgent,
+} from '../../common/security/safe-url';
 import { Processor, Process, InjectQueue } from '@nestjs/bull';
 import { Job, Queue } from 'bull';
 import { Logger } from '@nestjs/common';
@@ -150,6 +153,8 @@ export class WebhookDeliveryJob {
           headers,
           timeout: this.requestTimeoutMs,
           maxRedirects: 0,
+          httpsAgent: publicOnlyHttpsAgent,
+          proxy: false,
         }),
       );
       statusCode = response.status;

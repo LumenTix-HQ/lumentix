@@ -3,6 +3,7 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateCol
 export enum PayoutStatus {
   PENDING = 'pending',
   APPROVED = 'approved',
+  EXECUTING = 'executing',
   EXECUTED = 'executed',
   FAILED = 'failed',
 }
@@ -28,6 +29,10 @@ export class MultisigPayout {
 
   @Column({ type: 'int', default: 2 })
   requiredSignatures: number;
+
+  /** Makes each payout's approval message unique. */
+  @Column({ type: 'varchar', length: 64, default: '' })
+  nonce: string;
 
   @Column({ type: 'jsonb', default: {} })
   signatures: Record<string, string>;

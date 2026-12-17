@@ -80,6 +80,9 @@ export const envValidationSchema = Joi.object({
   REFUND_CUTOFF_HOURS: Joi.number()
     .greater(Joi.ref('FULL_REFUND_WINDOW_HOURS'))
     .default(72),
+  // Refunds close this many hours before the event starts. Separate from
+  // REFUND_CUTOFF_HOURS, which counts hours since purchase.
+  EVENT_REFUND_CUTOFF_HOURS: Joi.number().min(0).default(24),
 
   // Loyalty: balances expire after this many days without activity
   LOYALTY_POINTS_INACTIVITY_DAYS: Joi.number().integer().min(1).default(365),
