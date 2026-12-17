@@ -1,4 +1,4 @@
-import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { RolesGuard } from './roles.guard';
 import { UserRole } from '../users/enums/user-role.enum';
@@ -30,14 +30,12 @@ describe('RolesGuard', () => {
     expect(guard.canActivate(mockContext(UserRole.ADMIN))).toBe(true);
   });
 
-  it('rejects non-admin with ForbiddenException', () => {
+  it('rejects non-admin', () => {
     jest
       .spyOn(reflector, 'getAllAndOverride')
       .mockReturnValue([UserRole.ADMIN]);
 
-    expect(() => guard.canActivate(mockContext(UserRole.EVENT_GOER))).toThrow(
-      ForbiddenException,
-    );
+    expect(guard.canActivate(mockContext(UserRole.EVENT_GOER))).toBe(false);
   });
 
   it('rejects unauthenticated user', () => {
@@ -45,9 +43,7 @@ describe('RolesGuard', () => {
       .spyOn(reflector, 'getAllAndOverride')
       .mockReturnValue([UserRole.ADMIN]);
 
-    expect(() => guard.canActivate(mockContext(null))).toThrow(
-      ForbiddenException,
-    );
+    expect(guard.canActivate(mockContext(null))).toBe(false);
   });
 
   it('allows through when no roles are required', () => {

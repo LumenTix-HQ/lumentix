@@ -5,7 +5,10 @@ import { REDIS_CLIENT } from './redis.provider';
 import { RedisClientModule } from './redis-client.module';
 
 jest.mock('ioredis', () => {
-  return jest.fn().mockImplementation(() => ({ quit: jest.fn(), on: jest.fn() }));
+  const Redis = jest
+    .fn()
+    .mockImplementation(() => ({ quit: jest.fn(), on: jest.fn() }));
+  return { __esModule: true, default: Redis, Redis };
 });
 
 @Injectable()

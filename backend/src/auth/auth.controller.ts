@@ -5,7 +5,6 @@ import {
   HttpCode,
   HttpStatus,
   Post,
-  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -13,7 +12,6 @@ import {
   ApiBearerAuth,
   ApiBody,
   ApiOperation,
-  ApiQuery,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -26,7 +24,6 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
-import { WalletChallengeResponseDto } from './dto/wallet-challenge.dto';
 import { WalletVerifyDto } from './dto/wallet-verify.dto';
 import { ResendVerificationDto } from './dto/resend-verification.dto';
 import { GoogleAuthGuard } from './guards/google-auth.guard';

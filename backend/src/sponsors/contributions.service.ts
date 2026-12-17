@@ -167,7 +167,7 @@ export class ContributionsService {
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
-    let confirmed: SponsorContribution;
+    let confirmed: SponsorContribution | null;
 
     try {
       const locked = await queryRunner.query(
@@ -265,12 +265,16 @@ export class ContributionsService {
       confirmed = await this.contributionRepository.findOne({
         where: { id: row.id },
         relations: ['tier'],
-      })!;
+      });
     } catch (err) {
       await queryRunner.rollbackTransaction();
       throw err;
     } finally {
       await queryRunner.release();
+    }
+
+    if (!confirmed) {
+      throw new NotFoundException('Contribution not found after confirmation');
     }
 
     await this.auditService.log({

@@ -21,6 +21,7 @@ describe('TicketsService transfer events', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
       notifications as never,
       audit as never,
       {} as never,

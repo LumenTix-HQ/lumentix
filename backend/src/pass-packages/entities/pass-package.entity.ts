@@ -146,7 +146,7 @@ export class UserPassPackage {
   /**
    * Payment transaction ID/hash
    */
-  @Column({ nullable: true })
+  @Column({ type: 'varchar', nullable: true })
   transactionHash: string | null;
 
   @UpdateDateColumn()

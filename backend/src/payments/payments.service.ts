@@ -28,6 +28,8 @@ import { isExpectedAsset } from '../stellar/asset-issuers';
 
 @Injectable()
 export class PaymentsService {
+  private readonly logger = new Logger(PaymentsService.name);
+
   constructor(
     @InjectRepository(Payment)
     private readonly paymentsRepository: Repository<Payment>,
@@ -261,8 +263,11 @@ export class PaymentsService {
             };
           }
         }
-      } catch {
+      } catch (err) {
         // Path payment info is optional; proceed without it
+        this.logger.warn(
+          `Path lookup ${sourceAsset} -> ${selectedCurrency} failed: ${(err as Error).message}`,
+        );
       }
     }
 
@@ -371,15 +376,6 @@ export class PaymentsService {
     userId: string,
   ): Promise<Payment> {
 
-    let txRecord: Horizon.ServerApi.TransactionRecord;
-    try {
-      txRecord = await this.stellarService.getTransaction(transactionHash);
-    } catch {
-      throw new BadRequestException(
-        `Transaction "${transactionHash}" not found on the Stellar network.`,
-      );
-    }
-
     // Reject duplicate transaction hash submissions (replay attack prevention)
     const existingByHash = await this.paymentsRepository.findOne({
       where: { transactionHash },
@@ -387,6 +383,15 @@ export class PaymentsService {
     if (existingByHash) {
       throw new ConflictException(
         'This transaction has already been used to confirm a payment.',
+      );
+    }
+
+    let txRecord: Horizon.ServerApi.TransactionRecord;
+    try {
+      txRecord = await this.stellarService.getTransaction(transactionHash);
+    } catch {
+      throw new BadRequestException(
+        `Transaction "${transactionHash}" not found on the Stellar network.`,
       );
     }
 

@@ -1094,9 +1094,15 @@ export class RefundService {
     dispute: RefundDispute,
     approvedAmount: number,
   ): Promise<void> {
+    if (!dispute.paymentId) {
+      this.logger.warn(`Dispute ${dispute.id} has no payment to refund`);
+      return;
+    }
+    const paymentId: string = dispute.paymentId;
+
     try {
       const payment = await this.paymentsRepository.findOne({
-        where: { id: dispute.paymentId },
+        where: { id: paymentId },
       });
 
       if (!payment) {

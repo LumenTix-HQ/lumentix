@@ -57,7 +57,7 @@ function makeDraftEvent(overrides: Partial<Event> = {}): Event {
     startDate: new Date('2025-12-01T09:00:00Z'),
     endDate: new Date('2025-12-01T18:00:00Z'),
     ticketPrice: 50,
-    currency: 'XLM',
+    currency: 'USD',
     organizerId: ORGANIZER_ID,
     status: EventStatus.DRAFT,
     maxAttendees: 100,
@@ -198,7 +198,7 @@ describe('Event Lifecycle — creation to escrow release', () => {
       startDate: '2025-12-01T09:00:00Z',
       endDate: '2025-12-01T18:00:00Z',
       ticketPrice: 50,
-      currency: 'XLM',
+      currency: 'USD',
     };
     const draftEvent = makeDraftEvent();
 

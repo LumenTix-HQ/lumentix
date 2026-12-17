@@ -1,3 +1,4 @@
+import { autoMock } from '../../test-utils/auto-mock';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -45,7 +46,9 @@ describe('RatesRefreshJob', () => {
                     useValue: mockRatesRepo,
                 },
             ],
-        }).compile();
+        })
+      .useMocker(autoMock)
+      .compile();
 
         job = module.get<RatesRefreshJob>(RatesRefreshJob);
         ratesService = module.get<ExchangeRatesService>(ExchangeRatesService);

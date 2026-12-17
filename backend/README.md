@@ -123,6 +123,13 @@ lumentix-backend/
 
 # 🔑 Core Modules
 
+## Database migrations
+
+Every new entity must ship with a migration that creates its table;
+`src/database/migration-coverage.spec.ts` fails otherwise. Some older tables
+still have no baseline migration (#1726), so a fresh database cannot yet be
+built from migrations alone.
+
 ## Events Module
 
 **Endpoints**

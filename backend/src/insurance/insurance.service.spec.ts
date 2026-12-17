@@ -30,6 +30,7 @@ describe('InsuranceService', () => {
       findOne: jest.fn(),
       create: jest.fn((dto) => ({ ...dto, id: 'pol1', createdAt: new Date(), updatedAt: new Date() })),
       save: jest.fn((p) => Promise.resolve(p)),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
       count: jest.fn().mockResolvedValue(0),
       createQueryBuilder: jest.fn(() => ({
         select: jest.fn().mockReturnThis(),

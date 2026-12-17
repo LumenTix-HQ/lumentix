@@ -112,7 +112,7 @@ export class PaymentAnalyticsService {
     const dateMap = new Map(
       data.map((item) => [format(new Date(item.date), 'yyyy-MM-dd'), item.amount]),
     );
-    const result = [];
+    const result: Array<{ date: string; amount: number }> = [];
     for (let i = 0; i < 30; i++) {
       const date = format(subDays(new Date(), i), 'yyyy-MM-dd');
       result.push({

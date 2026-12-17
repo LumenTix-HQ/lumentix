@@ -31,11 +31,11 @@ export class Registration {
   userId: string;
 
   @Index()
-  @Column({ nullable: true })
+  @Column({ type: 'varchar', nullable: true })
   paymentId: string | null;
 
   @Index()
-  @Column({ nullable: true })
+  @Column({ type: 'varchar', nullable: true })
   ticketId: string | null;
 
   @Index()

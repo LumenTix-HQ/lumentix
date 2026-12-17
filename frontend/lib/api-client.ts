@@ -122,6 +122,32 @@ export interface StaffingRecommendation {
   recommendationText: string;
 }
 
+import type { AnalyticsDashboard } from "@/types/analytics";
+import type {
+  CreateEmailCampaignPayload,
+  EmailCampaign,
+  EmailCampaignAnalytics,
+} from "@/types/email-campaign";
+import type {
+  CapacityMonitor,
+  CapacitySnapshot,
+  SensorSummary,
+  SensorType,
+  SpaceOptimisation,
+} from "@/types/iot-capacity";
+
+export interface RegisterSensorInput {
+  name: string;
+  type: SensorType;
+  location?: string;
+}
+
+export interface UpdateCapacityLimitsInput {
+  maxAttendees: number;
+  reason?: string;
+  pauseSalesAtLimit?: boolean;
+}
+
 const PROXY_BASE = "/api/proxy";
 
 /** The events list endpoint may return a bare array or a paginated envelope. */
@@ -556,4 +582,44 @@ export const apiClient = {
     request<StaffingRecommendation>(
       `/events/${eventId}/scan-analytics/staffing-recommendation${gateId ? `?gateId=${encodeURIComponent(gateId)}` : ""}`,
     ),
+
+  getEventAnalyticsDashboard: (eventId: string, _token?: string | null) =>
+    request<AnalyticsDashboard>(`/analytics/events/${eventId}/dashboard`),
+
+  // Email campaigns
+  listEmailCampaigns: (_token?: string) =>
+    request<EmailCampaign[]>("/campaigns"),
+  createEmailCampaign: (body: CreateEmailCampaignPayload, _token?: string) =>
+    request<EmailCampaign>("/campaigns", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getEmailCampaignAnalytics: (campaignId: string, _token?: string) =>
+    request<EmailCampaignAnalytics>(`/campaigns/${campaignId}/analytics`),
+  sendMarketingEmails: (campaignId: string, _token?: string) =>
+    request<EmailCampaign>(`/campaigns/${campaignId}/send`, { method: "POST" }),
+  cancelEmailCampaign: (campaignId: string, _token?: string) =>
+    request<EmailCampaign>(`/campaigns/${campaignId}/cancel`, { method: "POST" }),
+
+  // Venue capacity (IoT)
+  registerSensor: (eventId: string, body: RegisterSensorInput, _token?: string) =>
+    request<SensorSummary & { apiKeyPlaintext: string }>(
+      `/events/${eventId}/capacity/sensors`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  updateCapacityLimits: (
+    eventId: string,
+    body: UpdateCapacityLimitsInput,
+    _token?: string,
+  ) =>
+    request<void>(`/events/${eventId}/capacity/limits`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  monitorVenueCapacity: (eventId: string, _token?: string) =>
+    request<CapacityMonitor>(`/events/${eventId}/capacity/monitor`),
+  optimizeSpaceUsage: (eventId: string, _token?: string) =>
+    request<SpaceOptimisation>(`/events/${eventId}/capacity/optimize`),
+  getCapacityHistory: (eventId: string, _token?: string, limit = 50) =>
+    request<CapacitySnapshot[]>(`/events/${eventId}/capacity/history?limit=${limit}`),
 };

@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 import { Test } from '@nestjs/testing';
 import { TicketsService } from './tickets.service';
 import { TicketEntity } from './entities/ticket.entity';
@@ -67,7 +68,9 @@ describe('TicketsService', () => {
 
     const moduleRef = await Test.createTestingModule({
       providers: commonProviders,
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     service = moduleRef.get(TicketsService);
   });
@@ -186,7 +189,9 @@ describe('TicketsService', () => {
             useValue: { findOne: jest.fn() },
           },
         ],
-      }).compile();
+      })
+      .useMocker(autoMock)
+      .compile();
 
       service = moduleRef.get(TicketsService);
     });

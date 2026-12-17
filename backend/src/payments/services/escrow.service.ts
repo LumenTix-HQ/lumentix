@@ -482,7 +482,11 @@ export class EscrowService {
     const balance = await this.stellarService.getXlmBalance(event.escrowPublicKey);
     const totalBalance = parseFloat(balance) || 0;
 
-    const distributions = [];
+    const distributions: Array<{
+      organizerId: string;
+      walletAddress: string;
+      amount: string;
+    }> = [];
     if (splits && splits.length > 0) {
       const isHundredBase = Math.abs(splits.reduce((a, b) => a + b.ratio, 0) - 100) < 0.01;
       for (const split of splits) {

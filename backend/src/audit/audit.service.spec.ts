@@ -6,6 +6,7 @@ import { AuditService } from './audit.service';
 describe('AuditService', () => {
   let service: AuditService;
   let qb: {
+    expressionMap: object;
     andWhere: jest.Mock;
     orderBy: jest.Mock;
     skip: jest.Mock;
@@ -16,6 +17,7 @@ describe('AuditService', () => {
 
   beforeEach(async () => {
     qb = {
+      expressionMap: {},
       andWhere: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
       skip: jest.fn().mockReturnThis(),
