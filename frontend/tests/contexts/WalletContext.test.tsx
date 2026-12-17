@@ -169,10 +169,13 @@ describe('WalletContext', () => {
 
     vi.spyOn(window.localStorage, 'getItem').mockReturnValue(JSON.stringify(storedWallet));
 
+    // Restoring goes through requestAccess, which must report the stored account.
+    mockFreighterAPI.requestAccess.mockResolvedValue({ address: storedWallet.publicKey });
+
     renderWithContext();
 
-    // Initial state shows loading
-    expect(screen.getByTestId('is-loading').textContent).toBe('false');
+    // The restore effect has started by the time render returns.
+    expect(screen.getByTestId('is-loading').textContent).toBe('true');
 
     // After reconnect attempt
     await act(async () => {

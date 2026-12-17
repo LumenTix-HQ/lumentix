@@ -6,6 +6,8 @@ import {
   Patch,
   Param,
   Delete,
+  Query,
+  Req,
   Res,
   UseGuards,
   HttpCode,
@@ -21,6 +23,13 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole } from '../users/enums/user-role.enum';
 
+import { CheckoutCurrencyService } from './checkout-currency.service';
+import {
+  ConvertCheckoutDto,
+  CurrencyPairQueryDto,
+} from './dto/checkout-currency.dto';
+import { AuthenticatedRequest } from '../common/interfaces/authenticated-request.interface';
+
 import { CurrencyRateService }
   from './services/currency-rate.service';
 
@@ -30,7 +39,48 @@ export class CurrenciesController {
   constructor(
     private readonly currenciesService: CurrenciesService,
     private readonly currencyRateService: CurrencyRateService,
+    private readonly checkoutCurrencyService: CheckoutCurrencyService,
   ) {}
+
+  @Get('checkout/rate')
+  @ApiOperation({ summary: 'Live rate between two currencies' })
+  async getCheckoutRate(@Query() query: CurrencyPairQueryDto) {
+    const rate = await this.checkoutCurrencyService.fetch_live_exchange_rate(
+      query.from,
+      query.to,
+    );
+    return { from: query.from.toUpperCase(), to: query.to.toUpperCase(), rate };
+  }
+
+  // The lock is keyed on the authenticated user, never a client-supplied id.
+  @Post('checkout/lock')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Lock the current rate for ten minutes' })
+  lockRate(
+    @Body() dto: CurrencyPairQueryDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.checkoutCurrencyService.lock_exchange_rate(
+      dto.from,
+      dto.to,
+      req.user.id,
+    );
+  }
+
+  @Post('checkout/convert')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Convert a price, using your locked rate if any' })
+  convert(@Body() dto: ConvertCheckoutDto, @Req() req: AuthenticatedRequest) {
+    return this.checkoutCurrencyService.convert_checkout_currency(
+      dto.amount,
+      dto.from,
+      dto.to,
+      req.user.id,
+    );
+  }
 
     @Get('rates')
   @ApiOperation({ summary: 'Get current currency exchange rates' })

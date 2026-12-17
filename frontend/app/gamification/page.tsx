@@ -6,13 +6,10 @@ import { useAuth } from '@/contexts/AuthContext';
 import {
   Achievement,
   AchievementCategory,
-  AchievementTier,
   ActivityType,
   CATEGORY_LABELS,
   Challenge,
   ChallengeParticipation,
-  ChallengeStatus,
-  ChallengeType,
   GamificationProfile,
   LeaderboardEntry,
   LeaderboardPeriod,

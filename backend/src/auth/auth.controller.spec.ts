@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 /* eslint-disable @typescript-eslint/unbound-method */
 import { Test, TestingModule } from '@nestjs/testing';
 import { UnauthorizedException } from '@nestjs/common';
@@ -87,7 +88,9 @@ describe('AuthController', () => {
           },
         },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     controller = module.get<AuthController>(AuthController);
   });
@@ -101,36 +104,16 @@ describe('AuthController', () => {
     expect(AuthController.prototype.login).toBeDefined();
   });
 
-  it('should reset brute force on successful login', async () => {
+  it('logs in the user the guard authenticated', async () => {
     const authService = module.get<AuthService>(AuthService);
-    const bruteForceService = module.get<BruteForceService>(BruteForceService);
     jest
       .spyOn(authService, 'login')
       .mockResolvedValue({ accessToken: 'token', refreshToken: 'refresh' } as any);
 
-    const loginDto = { email: 'x', password: 'y' } as unknown as any;
-    const request = { ip: '1.1.1.1' } as unknown as Request;
+    const user = { id: 'u1' };
+    const result = await controller.login({ user } as any);
 
-    const result = await controller.login(loginDto, request);
+    expect(authService.login).toHaveBeenCalledWith(user);
     expect(result).toEqual({ accessToken: 'token', refreshToken: 'refresh' });
-    expect(bruteForceService.reset).toHaveBeenCalledWith('1.1.1.1');
-  });
-
-  it('should record failed attempt on unauthorized login', async () => {
-    const authService = module.get<AuthService>(AuthService);
-    const bruteForceService = module.get<BruteForceService>(BruteForceService);
-    jest
-      .spyOn(authService, 'login')
-      .mockRejectedValueOnce(new UnauthorizedException());
-
-    const loginDto = { email: 'x', password: 'y' } as unknown as any;
-    const request = { ip: '2.2.2.2' } as unknown as Request;
-
-    await expect(controller.login(loginDto, request)).rejects.toThrow(
-      UnauthorizedException,
-    );
-    expect(bruteForceService.recordFailedAttempt).toHaveBeenCalledWith(
-      '2.2.2.2',
-    );
   });
 });

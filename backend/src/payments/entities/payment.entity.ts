@@ -30,11 +30,11 @@ export class Payment {
   
   @Index() // NEW
   @Index()
-  @Column({ nullable: true })
+  @Column({ type: 'varchar', nullable: true })
   eventId: string | null;
 
   @Index()
-  @Column({ nullable: true })
+  @Column({ type: 'varchar', nullable: true })
   seriesId: string | null;
 
   @Column({ default: false })

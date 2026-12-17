@@ -1,4 +1,5 @@
 import * as Joi from 'joi';
+import { Keypair, StrKey } from '@stellar/stellar-sdk';
 
 export const envValidationSchema = Joi.object({
   // App
@@ -20,8 +21,24 @@ export const envValidationSchema = Joi.object({
   STELLAR_NETWORK: Joi.string().valid('testnet', 'mainnet').required(),
   HORIZON_URL: Joi.string().uri().required(),
   NETWORK_PASSPHRASE: Joi.string().required(),
+  PLATFORM_PUBLIC_KEY: Joi.string()
+    .required()
+    .custom((value: string, helpers) =>
+      StrKey.isValidEd25519PublicKey(value) ? value : helpers.error('any.invalid'),
+    ),
+  PLATFORM_SECRET_KEY: Joi.string()
+    .required()
+    .custom((value: string, helpers) => {
+      const publicKey = helpers.state.ancestors[0].PLATFORM_PUBLIC_KEY;
+      return StrKey.isValidEd25519SecretSeed(value) &&
+        Keypair.fromSecret(value).publicKey() === publicKey
+        ? value
+        : helpers.error('any.invalid');
+    }),
   PLATFORM_PUBLIC_KEY: Joi.string().required(),
   PLATFORM_SECRET_KEY: Joi.string().required(),
+  // "CODE:ISSUER,CODE:ISSUER" for every non-XLM currency that is accepted.
+  STELLAR_ASSET_ISSUERS: Joi.string().allow('').optional(),
 
   // Redis
   // REDIS_URL takes precedence over the discrete variables when set.
@@ -63,6 +80,9 @@ export const envValidationSchema = Joi.object({
   REFUND_CUTOFF_HOURS: Joi.number()
     .greater(Joi.ref('FULL_REFUND_WINDOW_HOURS'))
     .default(72),
+  // Refunds close this many hours before the event starts. Separate from
+  // REFUND_CUTOFF_HOURS, which counts hours since purchase.
+  EVENT_REFUND_CUTOFF_HOURS: Joi.number().min(0).default(24),
 
   // Loyalty: balances expire after this many days without activity
   LOYALTY_POINTS_INACTIVITY_DAYS: Joi.number().integer().min(1).default(365),

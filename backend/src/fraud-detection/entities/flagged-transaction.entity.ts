@@ -47,7 +47,7 @@ export class FlaggedTransaction {
   event: Event | null;
 
   @Index()
-  @Column({ nullable: true })
+  @Column({ type: 'uuid', nullable: true })
   eventId: string | null;
 
   /**
@@ -57,7 +57,7 @@ export class FlaggedTransaction {
   @JoinColumn({ name: 'sellerId' })
   seller: User | null;
 
-  @Column({ nullable: true })
+  @Column({ type: 'uuid', nullable: true })
   sellerId: string | null;
 
   /**
@@ -67,7 +67,7 @@ export class FlaggedTransaction {
   @JoinColumn({ name: 'buyerId' })
   buyer: User | null;
 
-  @Column({ nullable: true })
+  @Column({ type: 'uuid', nullable: true })
   buyerId: string | null;
 
   /**
@@ -139,7 +139,7 @@ export class FlaggedTransaction {
   @JoinColumn({ name: 'reviewedBy' })
   reviewer: User | null;
 
-  @Column({ nullable: true })
+  @Column({ type: 'uuid', nullable: true })
   reviewedBy: string | null;
 
   /**

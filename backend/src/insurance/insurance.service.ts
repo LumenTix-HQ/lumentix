@@ -32,6 +32,7 @@ import { Event, EventStatus } from '../events/entities/event.entity';
 import { Payment, PaymentStatus } from '../payments/entities/payment.entity';
 import { User } from '../users/entities/user.entity';
 import { StellarService } from '../stellar/stellar.service';
+import { isExpectedAsset } from '../stellar/asset-issuers';
 import { AuditService } from '../audit/audit.service';
 import { EscrowService } from '../payments/services/escrow.service';
 
@@ -206,7 +207,18 @@ export class InsuranceService {
         `userId=${userId} premium=${premiumPaid} ${currency} coverage=${ticketPrice}`,
     );
 
-    return this.toDto(saved);
+    return {
+      ...this.toDto(saved),
+      ...(event.escrowPublicKey && {
+        paymentIntent: {
+          destination: event.escrowPublicKey,
+          amount: premiumPaid,
+          currency,
+          memo: saved.id,
+          memoType: 'hash' as const,
+        },
+      }),
+    };
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -788,9 +800,52 @@ export class InsuranceService {
       throw new BadRequestException('Premium transaction was not successful.');
     }
 
+    await this.assertPremiumPaid(tx, policy, userId);
+
     policy.status = InsurancePolicyStatus.ACTIVE;
     policy.premiumTransactionHash = transactionHash;
-    return this.toDto(await this.policyRepo.save(policy));
+    try {
+      return this.toDto(await this.policyRepo.save(policy));
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') {
+        throw new ConflictException('This transaction was already used.');
+      }
+      throw err;
+    }
+  }
+
+  private async assertPremiumPaid(
+    tx: Awaited<ReturnType<StellarService['getTransaction']>>,
+    policy: InsurancePolicyEntity,
+    userId: string,
+  ): Promise<void> {
+    if (tx.memo !== policy.id) {
+      throw new BadRequestException('Transaction memo does not match this policy.');
+    }
+    const [user, event] = await Promise.all([
+      this.userRepo.findOne({
+        where: { id: userId },
+        select: ['id', 'stellarPublicKey'],
+      }),
+      this.eventRepo.findOne({ where: { id: policy.eventId } }),
+    ]);
+    if (!user?.stellarPublicKey || !event?.escrowPublicKey) {
+      throw new BadRequestException('Payer wallet or destination is not set up.');
+    }
+    const operations = (await this.stellarService.getTransactionOperations(
+      tx.hash,
+    )) as unknown as Array<Record<string, string>>;
+    const paid = operations.some(
+      (op) =>
+        op.type === 'payment' &&
+        op.from === user.stellarPublicKey &&
+        op.to === event.escrowPublicKey &&
+        isExpectedAsset(op, policy.currency) &&
+        Number(op.amount) + 0.0000001 >= Number(policy.premiumPaid),
+    );
+    if (!paid) {
+      throw new BadRequestException('No matching premium payment in this transaction.');
+    }
   }
 
   /**

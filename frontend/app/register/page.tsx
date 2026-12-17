@@ -97,7 +97,7 @@ export default function RegisterPage() {
             </div>
           )}
 
-          <form onSubmit={onSubmit} className="space-y-4" noValidate>
+          <form method="post" action="/api/auth/register" onSubmit={onSubmit} className="space-y-4" noValidate>
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-gray-300 mb-1">Email</label>
               <input

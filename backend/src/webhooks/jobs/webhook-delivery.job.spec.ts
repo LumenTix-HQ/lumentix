@@ -15,6 +15,11 @@ import { WebhookDelivery } from '../entities/webhook-delivery.entity';
 import { WebhookDeadLetter } from '../entities/webhook-dead-letter.entity';
 import { Event } from '../../events/entities/event.entity';
 
+// The job resolves the webhook host before sending; keep DNS out of unit tests.
+jest.mock('../../common/security/safe-url', () => ({
+  assertPublicHttpsUrl: jest.fn().mockResolvedValue(undefined),
+}));
+
 describe('WebhookDeliveryJob', () => {
   let job: WebhookDeliveryJob;
   let deliveryRepo: { save: jest.Mock };

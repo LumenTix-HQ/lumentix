@@ -13,6 +13,7 @@ test.describe('Authentication', () => {
     );
 
     await page.goto('/login');
+    await page.locator('form[data-hydrated="true"]').waitFor();
     await page.getByLabel(/email/i).fill('user@example.com');
     await page.getByLabel(/password/i).fill('password1');
     await page.getByRole('button', { name: /sign in/i }).click();
@@ -26,6 +27,7 @@ test.describe('Authentication', () => {
     );
 
     await page.goto('/login');
+    await page.locator('form[data-hydrated="true"]').waitFor();
     await page.getByLabel(/email/i).fill('user@example.com');
     await page.getByLabel(/password/i).fill('wrongpass');
     await page.getByRole('button', { name: /sign in/i }).click();

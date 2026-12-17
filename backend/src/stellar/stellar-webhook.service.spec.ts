@@ -39,6 +39,7 @@ function buildService(): StellarWebhookService {
     mockPaymentsService as any,
     mockSponsorsService as any,
     mockContributionsService as any,
+    {} as any,
   );
 }
 
@@ -49,6 +50,7 @@ describe('StellarWebhookService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockStellarService.streamPayments.mockReset().mockReturnValue(mockStreamCloser);
     service = buildService();
   });
 
@@ -93,7 +95,7 @@ describe('StellarWebhookService', () => {
 
       await service.handlePayment(makePayment({ transaction_hash: 'tx-abc' }));
 
-      expect(mockPaymentsService.confirmPayment).toHaveBeenCalledWith('tx-abc', 'system');
+      expect(mockPaymentsService.confirmPayment).toHaveBeenCalledWith({ transactionHash: 'tx-abc' }, 'system');
     });
 
     it('falls through to sponsor confirmation when no payment matches', async () => {
@@ -155,7 +157,7 @@ describe('StellarWebhookService', () => {
         }),
       );
 
-      expect(mockPaymentsService.confirmPayment).toHaveBeenCalledWith('tx-create', 'system');
+      expect(mockPaymentsService.confirmPayment).toHaveBeenCalledWith({ transactionHash: 'tx-create' }, 'system');
     });
   });
 
@@ -187,9 +189,9 @@ describe('StellarWebhookService', () => {
       jest.useRealTimers();
     });
 
-    it('emits STELLAR_STREAM_DEAD after 10 failures and stops retrying', () => {
+    it('logs STELLAR_STREAM_DEAD after 10 failures and stops retrying', () => {
       jest.useFakeTimers();
-      const notificationService = (service as any).notificationService;
+      const errorLog = jest.spyOn((service as any).logger, 'error');
 
       // All attempts fail
       mockStellarService.streamPayments.mockImplementation(() => {
@@ -204,9 +206,8 @@ describe('StellarWebhookService', () => {
       }
 
       expect(mockStellarService.streamPayments).toHaveBeenCalledTimes(10);
-      expect(notificationService.emit).toHaveBeenCalledWith(
-        'STELLAR_STREAM_DEAD',
-        { attempts: 10 },
+      expect(errorLog).toHaveBeenCalledWith(
+        expect.stringContaining('[STELLAR_STREAM_DEAD]'),
       );
 
       // After 10, should not try again
@@ -216,49 +217,43 @@ describe('StellarWebhookService', () => {
       jest.useRealTimers();
     });
 
-    it('resets reconnect counter on successful connection', () => {
+    it('resets the backoff after a successful connection', () => {
       jest.useFakeTimers();
-
-      // Fail first 2 times
       mockStellarService.streamPayments
         .mockImplementationOnce(() => {
           throw new Error('connection refused');
         })
         .mockImplementationOnce(() => {
           throw new Error('connection refused');
-        })
-        .mockReturnValue(mockStreamCloser);
+        });
 
       service.onModuleInit();
-      expect(service.reconnectAttempts).toBe(1);
-
       jest.advanceTimersByTime(1_100);
-      expect(service.reconnectAttempts).toBe(2);
-
       jest.advanceTimersByTime(2_100);
-      // 3rd attempt is successful
-      expect(service.reconnectAttempts).toBe(0);
+      expect(mockStellarService.streamPayments).toHaveBeenCalledTimes(3);
 
+      // Connected: nothing else is scheduled.
+      jest.advanceTimersByTime(10_000);
+      expect(mockStellarService.streamPayments).toHaveBeenCalledTimes(3);
+
+      service.onModuleDestroy();
       jest.useRealTimers();
     });
 
-    it('reconnect() resets counters and triggers immediate reconnect', () => {
+    it('reconnect() cancels the pending retry and connects immediately', () => {
       jest.useFakeTimers();
-
-      // Initial connection fails
       mockStellarService.streamPayments.mockImplementationOnce(() => {
         throw new Error('connection refused');
       });
 
       service.onModuleInit();
-      expect(service.reconnectAttempts).toBe(1);
-
-      // Manual reconnect
       service.reconnect();
-
-      expect(service.reconnectAttempts).toBe(0);
       expect(mockStellarService.streamPayments).toHaveBeenCalledTimes(2);
 
+      jest.advanceTimersByTime(10_000);
+      expect(mockStellarService.streamPayments).toHaveBeenCalledTimes(2);
+
+      service.onModuleDestroy();
       jest.useRealTimers();
     });
   });

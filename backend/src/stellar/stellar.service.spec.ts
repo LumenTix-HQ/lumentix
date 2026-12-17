@@ -302,10 +302,32 @@ describe('StellarService', () => {
         call: jest.fn().mockResolvedValue({ records: mockRecords }),
       });
 
+      process.env.STELLAR_ASSET_ISSUERS = `USDC:${Keypair.random().publicKey()}`;
+
       const result = await service.findPaymentPath(SOURCE_PUBLIC, 'XLM', 'USDC', '10');
 
       expect(result).toEqual(mockRecords);
       expect(mockServer.strictReceivePaths).toHaveBeenCalled();
+    });
+
+    it('accepts XLM as the destination without any issuer', async () => {
+      delete process.env.STELLAR_ASSET_ISSUERS;
+      const mockServer = (service as any).server;
+      mockServer.strictReceivePaths = jest.fn().mockReturnValue({
+        call: jest.fn().mockResolvedValue({ records: [{}] }),
+      });
+
+      await expect(
+        service.findPaymentPath(SOURCE_PUBLIC, 'XLM', 'XLM', '10'),
+      ).resolves.toHaveLength(1);
+    });
+
+    it('rejects an asset with no configured issuer', async () => {
+      delete process.env.STELLAR_ASSET_ISSUERS;
+
+      await expect(
+        service.findPaymentPath(SOURCE_PUBLIC, 'XLM', 'NOPE', '10'),
+      ).rejects.toThrow('Unsupported asset code');
     });
 
     it('throws BadRequestException when no paths are found', async () => {

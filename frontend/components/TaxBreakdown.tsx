@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { calculateTicketSalesTax, formatTaxRate, resolveJurisdiction } from '@/lib/tax';
-import type { TaxCalculationResult, TaxRule } from '@/types/tax';
+import { calculateTicketSalesTax, formatTaxRate } from '@/lib/tax';
+import type { TaxCalculationResult } from '@/types/tax';
 
 interface TaxBreakdownProps {
   eventId: string;

@@ -5,7 +5,6 @@ import {
   ParseUUIDPipe,
   Req,
   UseGuards,
-  Headers,
   Res,
   NotFoundException,
   ForbiddenException,

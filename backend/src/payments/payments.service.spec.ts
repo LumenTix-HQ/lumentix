@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -110,7 +111,9 @@ describe('PaymentsService', () => {
           useValue: { queuePaymentFailedEmail: jest.fn() },
         },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     service = module.get(PaymentsService);
   });

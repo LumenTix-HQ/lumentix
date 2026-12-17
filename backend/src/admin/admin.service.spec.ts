@@ -44,6 +44,7 @@ describe('AdminService', () => {
   let refreshTokenRepo: { update: jest.Mock };
 
   const makeUserQueryBuilder = (result: User | null) => ({
+    expressionMap: {},
     select: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),

@@ -1,9 +1,7 @@
 import { lookup } from 'dns/promises';
-import { isIP } from 'net';
-
-function ipv4ToInt(ip: string): number {
-  return ip.split('.').reduce((acc, part) => acc * 256 + Number(part), 0);
-}
+import type { LookupAddress } from 'dns';
+import { Agent } from 'https';
+import { BlockList, isIP } from 'net';
 
 const BLOCKED_V4: Array<[string, number]> = [
   ['0.0.0.0', 8],
@@ -19,28 +17,64 @@ const BLOCKED_V4: Array<[string, number]> = [
   ['240.0.0.0', 4],
 ];
 
+const BLOCKED_V6: Array<[string, number]> = [
+  ['::', 96], // unspecified, loopback, IPv4-compatible
+  ['::ffff:0:0', 96], // IPv4-mapped, in dotted or hex spelling
+  ['::ffff:0:0:0', 96], // IPv4-translated
+  ['64:ff9b::', 96], // NAT64
+  ['64:ff9b:1::', 48],
+  ['100::', 64],
+  ['2001::', 32], // Teredo
+  ['2001:db8::', 32],
+  ['2002::', 16], // 6to4
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['fec0::', 10],
+  ['ff00::', 8], // multicast
+];
+
+// Kept apart: one list would compare IPv4 against the mapped IPv6 range.
+const blockedV4 = new BlockList();
+for (const [base, bits] of BLOCKED_V4) blockedV4.addSubnet(base, bits, 'ipv4');
+const blockedV6 = new BlockList();
+for (const [base, bits] of BLOCKED_V6) blockedV6.addSubnet(base, bits, 'ipv6');
+
 /** True for private, loopback, link-local, metadata and reserved addresses. */
 export function isBlockedIp(ip: string): boolean {
   const version = isIP(ip);
-  if (version === 4) {
-    const value = ipv4ToInt(ip);
-    return BLOCKED_V4.some(([base, bits]) => {
-      const size = 2 ** (32 - bits);
-      const start = ipv4ToInt(base);
-      return value >= start && value < start + size;
-    });
-  }
-  if (version === 6) {
-    const lower = ip.toLowerCase();
-    if (lower === '::' || lower === '::1') return true;
-    if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // ULA
-    if (lower.startsWith('fe8') || lower.startsWith('fe9')) return true;
-    if (lower.startsWith('fea') || lower.startsWith('feb')) return true;
-    const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    return mapped ? isBlockedIp(mapped[1]) : false;
-  }
+  if (version === 4) return blockedV4.check(ip, 'ipv4');
+  if (version === 6) return blockedV6.check(ip, 'ipv6');
   return true;
 }
+
+/**
+ * DNS lookup for the outbound socket itself, so the address that was checked is
+ * the address that is contacted (no rebinding between check and connect).
+ */
+export function safeLookup(
+  hostname: string,
+  options: { all?: boolean },
+  callback: (
+    error: Error | null,
+    address?: string | LookupAddress[],
+    family?: number,
+  ) => void,
+): void {
+  lookup(hostname, { all: true }).then(
+    (addresses) => {
+      if (!addresses.length || addresses.some((a) => isBlockedIp(a.address))) {
+        callback(new Error('URL resolves to a blocked address'));
+      } else if (options.all) {
+        callback(null, addresses);
+      } else {
+        callback(null, addresses[0]!.address, addresses[0]!.family);
+      }
+    },
+    (error) => callback(error),
+  );
+}
+
+export const publicOnlyHttpsAgent = new Agent({ lookup: safeLookup as never });
 
 /**
  * Throws unless `rawUrl` is an https URL whose host resolves only to public

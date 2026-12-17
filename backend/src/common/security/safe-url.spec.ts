@@ -1,4 +1,7 @@
-import { assertPublicHttpsUrl, isBlockedIp } from './safe-url';
+import * as dns from 'dns/promises';
+import { assertPublicHttpsUrl, isBlockedIp, safeLookup } from './safe-url';
+
+jest.mock('dns/promises', () => ({ lookup: jest.fn() }));
 
 describe('isBlockedIp', () => {
   it.each([
@@ -10,6 +13,11 @@ describe('isBlockedIp', () => {
     '::1',
     'fd00::1',
     '::ffff:10.0.0.1',
+    '::ffff:7f00:1',
+    '64:ff9b::a9fe:a9fe',
+    '2002:7f00:1::',
+    'ff02::1',
+    '::',
   ])('blocks %s', (ip) => {
     expect(isBlockedIp(ip)).toBe(true);
   });
@@ -31,5 +39,15 @@ describe('assertPublicHttpsUrl', () => {
 
   it('accepts a public literal address', async () => {
     await expect(assertPublicHttpsUrl('https://8.8.8.8/hook')).resolves.toBeInstanceOf(URL);
+  });
+});
+
+describe('safeLookup', () => {
+  it('refuses a name that now resolves to an internal address', (done) => {
+    (dns.lookup as jest.Mock).mockResolvedValue([{ address: '127.0.0.1', family: 4 }]);
+    safeLookup('rebind.example', {}, (error) => {
+      expect(error?.message).toContain('blocked');
+      done();
+    });
   });
 });

@@ -1,3 +1,4 @@
+import { Keypair } from '@stellar/stellar-sdk';
 import { envValidationSchema } from './env.validation';
 
 function buildEnv(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -11,8 +12,8 @@ function buildEnv(overrides: Record<string, unknown> = {}): Record<string, unkno
     STELLAR_NETWORK: 'testnet',
     HORIZON_URL: 'https://horizon-testnet.stellar.org',
     NETWORK_PASSPHRASE: 'Test SDF Network ; September 2015',
-    PLATFORM_PUBLIC_KEY: 'G' + 'A'.repeat(55),
-    PLATFORM_SECRET_KEY: 'S' + 'A'.repeat(55),
+    PLATFORM_PUBLIC_KEY: platform.publicKey(),
+    PLATFORM_SECRET_KEY: platform.secret(),
     TICKET_SIGNING_SECRET: 'signing-secret',
     TICKET_SIGNING_PUBLIC_KEY: 'pub-key',
     SMTP_HOST: 'smtp.test.com',
@@ -22,12 +23,15 @@ function buildEnv(overrides: Record<string, unknown> = {}): Record<string, unkno
     MAIL_FROM: 'noreply@test.com',
     WEBHOOK_SECRET: 'webhook-secret',
     INTERNAL_SECRET: 'internal-secret',
+    ESCROW_ENCRYPTION_SECRET: 'e'.repeat(32),
     GOOGLE_CLIENT_ID: 'google-client-id',
     GOOGLE_CLIENT_SECRET: 'google-client-secret',
     GOOGLE_CALLBACK_URL: 'http://localhost:3000/auth/google/callback',
     ...overrides,
   };
 }
+
+const platform = Keypair.random();
 
 describe('envValidationSchema', () => {
   it('validates successfully with all required fields', () => {

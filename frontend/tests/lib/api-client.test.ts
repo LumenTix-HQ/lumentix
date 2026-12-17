@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  apiClient,
   apiGet,
   apiPost,
   apiPatch,
@@ -7,7 +8,6 @@ import {
   apiRequest,
   setApiAuthState,
 } from '@/lib/api-client';
-import { apiClient, apiGet, apiPost, apiPatch, apiDelete, apiRequest } from '@/lib/api-client';
 
 // Mock fetch
 const mockFetch = vi.fn();

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import Link from 'next/link';
@@ -19,6 +19,9 @@ export default function LoginPage() {
   const requestedRedirect = searchParams.get('redirect');
 
   const [serverError, setServerError] = useState('');
+  // Lets end-to-end tests wait until React has attached the submit handler.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
 
   const {
     register,
@@ -68,7 +71,7 @@ export default function LoginPage() {
           </div>
         )}
 
-        <form onSubmit={onSubmit} className="space-y-4" noValidate>
+        <form method="post" action="/api/auth/login" data-hydrated={hydrated} onSubmit={onSubmit} className="space-y-4" noValidate>
           <div>
             <label htmlFor="email" className="block text-xs font-semibold text-gray-300 mb-1">{t('emailAddress')}</label>
             <input

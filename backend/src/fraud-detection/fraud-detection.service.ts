@@ -18,7 +18,7 @@ interface TradePattern {
   timestamp: Date;
 }
 
-interface TradeMetrics {
+export interface TradeMetrics {
   totalTrades: number;
   totalVolume: number;
   averagePrice: number;

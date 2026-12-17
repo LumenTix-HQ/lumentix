@@ -122,7 +122,7 @@ describe('SchedulingService — venue conflicts', () => {
       await service.detectScheduleConflict(VENUE, start, end, 'self-id');
 
       const where = mockEventRepository.find.mock.calls[0][0].where;
-      expect(where.location).toBe(VENUE);
+      expect(where.location.value).toBe(VENUE); // case-insensitive ILike
       // Draft and cancelled events do not hold the venue.
       expect(where.status.value).toEqual([
         EventStatus.PUBLISHED,
