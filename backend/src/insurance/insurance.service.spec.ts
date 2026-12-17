@@ -323,6 +323,42 @@ describe('InsuranceService', () => {
       });
     });
 
+    describe('escalate_to_reviewer', () => {
+      it('is idempotent for a policy already under review', async () => {
+        const policy = activePolicy({
+          status: InsurancePolicyStatus.UNDER_REVIEW,
+        });
+        mockPolicyRepo.findOne.mockResolvedValue(policy);
+
+        const result = await service.escalate_to_reviewer(
+          'pol1',
+          'needs review',
+          CancellationReason.FORCE_MAJEURE,
+          'u1',
+        );
+
+        expect(result).toBe(policy);
+        expect(mockPolicyRepo.save).not.toHaveBeenCalled();
+        expect(mockAuditService.log).not.toHaveBeenCalled();
+      });
+
+      it('rejects escalation for a policy that is not active', async () => {
+        mockPolicyRepo.findOne.mockResolvedValue(
+          activePolicy({ status: InsurancePolicyStatus.CLAIMED }),
+        );
+
+        await expect(
+          service.escalate_to_reviewer(
+            'pol1',
+            'needs review',
+            CancellationReason.FORCE_MAJEURE,
+            'u1',
+          ),
+        ).rejects.toThrow(BadRequestException);
+        expect(mockPolicyRepo.save).not.toHaveBeenCalled();
+      });
+    });
+
     describe('human review', () => {
       it('lists claims under review, oldest first', async () => {
         mockPolicyRepo.find.mockResolvedValue([

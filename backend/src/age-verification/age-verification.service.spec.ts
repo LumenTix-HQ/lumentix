@@ -161,6 +161,123 @@ describe('AgeProofService', () => {
     });
   });
 
+  describe('verifyAgeProofOnChain', () => {
+    beforeEach(() => {
+      kycRepository.findOne.mockResolvedValue({
+        userId: 'user1',
+        status: KycStatus.APPROVED,
+        dateOfBirth: `${new Date().getUTCFullYear() - 30}-01-01`,
+      });
+    });
+
+    it('returns a verified on-chain result for a valid proof', async () => {
+      const { proof } = await service.generateAgeProof('user1', 18);
+
+      const result = await service.verifyAgeProofOnChain(proof, 18, 'event-1');
+
+      expect(result).toMatchObject({
+        valid: true,
+        minimumAge: 18,
+        subject: 'user1',
+        onChainVerified: true,
+        eventId: 'event-1',
+      });
+      expect((result as { expiresAt?: string }).expiresAt).toEqual(
+        expect.any(String),
+      );
+    });
+
+    it('does not verify a proof below the requested threshold', async () => {
+      const { proof } = await service.generateAgeProof('user1', 18);
+
+      const result = await service.verifyAgeProofOnChain(proof, 21, 'event-1');
+
+      expect(result).toMatchObject({
+        valid: false,
+        minimumAge: 21,
+        onChainVerified: false,
+        eventId: 'event-1',
+      });
+    });
+
+    it('rejects an invalid proof without marking it verified', async () => {
+      const result = await service.verifyAgeProofOnChain(
+        'not-a-proof',
+        18,
+        'event-1',
+      );
+
+      expect(result).toMatchObject({
+        valid: false,
+        minimumAge: 18,
+        onChainVerified: false,
+        eventId: 'event-1',
+      });
+    });
+  });
+
+  describe('rejectUnderagePurchase', () => {
+    it('rejects a user with no verified identity record', async () => {
+      kycRepository.findOne.mockResolvedValue(null);
+
+      const result = await service.rejectUnderagePurchase(
+        'user1',
+        'event-1',
+        18,
+      );
+
+      expect(result).toMatchObject({
+        rejected: true,
+        reason: 'no_verified_identity',
+        eventId: 'event-1',
+        minimumAge: 18,
+      });
+    });
+
+    it('rejects a verified user below the minimum age', async () => {
+      kycRepository.findOne.mockResolvedValue({
+        userId: 'user1',
+        status: KycStatus.APPROVED,
+        dateOfBirth: `${new Date().getUTCFullYear() - 15}-01-01`,
+      });
+
+      const result = await service.rejectUnderagePurchase(
+        'user1',
+        'event-1',
+        18,
+      );
+
+      expect(result).toMatchObject({
+        rejected: true,
+        reason: 'age_requirement_not_met',
+        eventId: 'event-1',
+        minimumAge: 18,
+        verified: true,
+      });
+    });
+
+    it('allows a verified user who meets the minimum age', async () => {
+      kycRepository.findOne.mockResolvedValue({
+        userId: 'user1',
+        status: KycStatus.APPROVED,
+        dateOfBirth: `${new Date().getUTCFullYear() - 25}-01-01`,
+      });
+
+      const result = await service.rejectUnderagePurchase(
+        'user1',
+        'event-1',
+        18,
+      );
+
+      expect(result).toMatchObject({
+        rejected: false,
+        eventId: 'event-1',
+        minimumAge: 18,
+        verified: true,
+      });
+    });
+  });
+
   describe('registerVerifier', () => {
     it('persists a verifier', async () => {
       const result = await service.registerVerifier('v1', 'AgeVerifier', 'admin-1');
