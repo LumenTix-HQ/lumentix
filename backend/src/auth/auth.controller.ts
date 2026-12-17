@@ -48,7 +48,7 @@ export class AuthController {
   }
 
   @Post('login')
-  @UseGuards(LocalAuthGuard, BruteForceGuard)
+  @UseGuards(BruteForceGuard, LocalAuthGuard)
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Authenticate user with email/password' })
@@ -72,8 +72,8 @@ export class AuthController {
   @UseGuards(BruteForceGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reset password with token' })
-  async resetPassword(@Body() dto: ResetPasswordDto) {
-    return this.authService.resetPassword(dto);
+  async resetPassword(@Body() dto: ResetPasswordDto, @Req() req: any) {
+    return this.authService.resetPassword(dto, this.getIp(req));
   }
 
   @Post('refresh')
@@ -138,9 +138,26 @@ export class AuthController {
   @UseGuards(BruteForceGuard)
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Verify a signed wallet challenge and issue JWT tokens' })
-  async walletVerify(@Body() dto: WalletVerifyDto) {
-    return this.authService.walletLogin(dto.publicKey, dto.nonce, dto.signature);
+  @ApiOperation({
+    summary: 'Verify a signed wallet challenge and issue JWT tokens',
+  })
+  async walletVerify(@Body() dto: WalletVerifyDto, @Req() req: any) {
+    return this.authService.walletLogin(
+      dto.publicKey,
+      dto.nonce,
+      dto.signature,
+      this.getIp(req),
+    );
+  }
+
+  private getIp(request: any): string {
+    const forwarded = request?.headers?.['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) {
+      return forwarded.split(',')[0].trim();
+    }
+    return String(
+      request?.ip ?? request?.connection?.remoteAddress ?? '',
+    ).trim();
   }
 
   // ─── Google OAuth ────────────────────────────────────────────────────────

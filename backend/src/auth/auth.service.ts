@@ -1,4 +1,10 @@
-import { BadRequestException, Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { ConfigService } from '@nestjs/config';
@@ -20,6 +26,7 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { MailerService } from '../mailer/mailer.service';
 import { StellarService } from '../stellar/stellar.service';
+import { BruteForceService } from '../common/services/brute-force.service';
 
 const SALT = 10;
 const REFRESH_TTL_DAYS = 30;
@@ -35,6 +42,7 @@ export class AuthService {
     private readonly mailerService: MailerService,
     private readonly auditService: AuditService,
     private readonly stellarService: StellarService,
+    private readonly bruteForceService: BruteForceService,
     @InjectRepository(PasswordResetToken)
     private readonly passwordResetTokenRepository: Repository<PasswordResetToken>,
     @InjectRepository(RefreshToken)
@@ -44,7 +52,9 @@ export class AuthService {
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
   ) {}
 
-  async register(dto: RegisterDto): Promise<{ access_token: string; refresh_token: string }> {
+  async register(
+    dto: RegisterDto,
+  ): Promise<{ access_token: string; refresh_token: string }> {
     // Self-service registration must never let the caller choose their role:
     // `createUser` defaults to the least-privileged EVENT_GOER role. Privileged
     // roles can only be assigned by an admin through the guarded POST /users.
@@ -52,7 +62,10 @@ export class AuthService {
       email: dto.email,
       password: dto.password,
     });
-    const { access_token } = this.signToken((user as any).id, (user as any).role);
+    const { access_token } = this.signToken(
+      (user as any).id,
+      (user as any).role,
+    );
     const refresh_token = await this.issueRefreshToken((user as any).id);
     return { access_token, refresh_token };
   }
@@ -97,7 +110,9 @@ export class AuthService {
     return { access_token, refresh_token };
   }
 
-  async refresh(rawToken: string): Promise<{ access_token: string; refresh_token: string }> {
+  async refresh(
+    rawToken: string,
+  ): Promise<{ access_token: string; refresh_token: string }> {
     const record = await this.findValidRefreshToken(rawToken);
     record.revoked = true;
     await this.refreshTokenRepository.save(record);
@@ -124,7 +139,11 @@ export class AuthService {
 
   async forgotPassword(dto: ForgotPasswordDto): Promise<{ message: string }> {
     const user = await this.usersService.findByEmail(dto.email);
-    if (!user) return { message: 'If the email exists, password reset instructions have been sent.' };
+    if (!user)
+      return {
+        message:
+          'If the email exists, password reset instructions have been sent.',
+      };
 
     // Invalidate all previous unused tokens for this user (single active token policy)
     await this.passwordResetTokenRepository.update(
@@ -144,7 +163,10 @@ export class AuthService {
     await this.passwordResetTokenRepository.save(saved);
 
     const rawToken = `${saved.id}:${rawSecret}`;
-    const base = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
+    const base = this.configService.get<string>(
+      'FRONTEND_URL',
+      'http://localhost:3000',
+    );
     const resetUrl = `${base}/reset-password?token=${encodeURIComponent(rawToken)}`;
     await this.mailerService.send({
       to: user.email,
@@ -152,21 +174,65 @@ export class AuthService {
       template: 'password-reset',
       context: { resetUrl },
     });
-    return { message: 'If the email exists, password reset instructions have been sent.' };
+    return {
+      message:
+        'If the email exists, password reset instructions have been sent.',
+    };
   }
 
-  async resetPassword(dto: ResetPasswordDto): Promise<{ message: string }> {
+  async resetPassword(
+    dto: ResetPasswordDto,
+    ip?: string,
+  ): Promise<{ message: string }> {
     const [tokenId, secret] = dto.token.split(':');
-    if (!tokenId || !secret) throw new BadRequestException('Invalid password reset token.');
-    const record = await this.passwordResetTokenRepository.findOne({ where: { id: tokenId } });
-    if (!record) throw new BadRequestException('Invalid password reset token.');
-    if (record.used) throw new BadRequestException('Password reset token has already been used.');
-    if (record.expiresAt.getTime() <= Date.now()) throw new BadRequestException('Password reset token has expired.');
-    if (!await bcrypt.compare(secret, record.tokenHash)) throw new BadRequestException('Invalid password reset token.');
+    if (!tokenId || !secret) {
+      await this.recordResetPasswordFailure(ip);
+      throw new BadRequestException('Invalid password reset token.');
+    }
+    const record = await this.passwordResetTokenRepository.findOne({
+      where: { id: tokenId },
+    });
+    if (!record) {
+      await this.recordResetPasswordFailure(ip);
+      throw new BadRequestException('Invalid password reset token.');
+    }
+    if (record.used) {
+      await this.recordResetPasswordFailure(ip);
+      throw new BadRequestException(
+        'Password reset token has already been used.',
+      );
+    }
+    if (record.expiresAt.getTime() <= Date.now()) {
+      await this.recordResetPasswordFailure(ip);
+      throw new BadRequestException('Password reset token has expired.');
+    }
+    if (!(await bcrypt.compare(secret, record.tokenHash))) {
+      await this.recordResetPasswordFailure(ip);
+      throw new BadRequestException('Invalid password reset token.');
+    }
     await this.usersService.updatePassword(record.userId, dto.newPassword);
     record.used = true;
     await this.passwordResetTokenRepository.save(record);
+    await this.refreshTokenRepository.update(
+      { userId: record.userId, revoked: false },
+      { revoked: true },
+    );
+    await this.auditService.log({
+      action: AuditAction.PASSWORD_RESET_COMPLETED,
+      userId: record.userId,
+      resourceId: record.userId,
+      meta: { reason: 'password_reset' },
+    });
+    if (ip) {
+      await this.bruteForceService.reset(ip);
+    }
     return { message: 'Password has been reset successfully.' };
+  }
+
+  private async recordResetPasswordFailure(ip?: string): Promise<void> {
+    if (ip) {
+      await this.bruteForceService.recordFailedAttempt(ip);
+    }
   }
 
   async findOrCreateGoogleUser(googleUser: {
@@ -187,14 +253,19 @@ export class AuthService {
         });
       }
     }
-    const { access_token } = this.signToken((user as any).id, (user as any).role);
+    const { access_token } = this.signToken(
+      (user as any).id,
+      (user as any).role,
+    );
     const refresh_token = await this.issueRefreshToken((user as any).id);
     return { access_token, refresh_token };
   }
 
   // ─── Wallet Challenge ──────────────────────────────────────────────────────
 
-  async generateWalletChallenge(userId: string): Promise<{ nonce: string; message: string }> {
+  async generateWalletChallenge(
+    userId: string,
+  ): Promise<{ nonce: string; message: string }> {
     const nonce = this.stellarService.generateNonce();
     const message = `Sign this message to link your Stellar wallet to Lumentix.\nNonce: ${nonce}`;
 
@@ -216,9 +287,13 @@ export class AuthService {
     signature: string,
     publicKey: string,
   ): Promise<{ linked: boolean; stellarPublicKey: string }> {
-    const storedNonce = await this.cacheManager.get<string>(`wallet-challenge:${userId}`);
+    const storedNonce = await this.cacheManager.get<string>(
+      `wallet-challenge:${userId}`,
+    );
     if (storedNonce !== nonce) {
-      throw new BadRequestException('Invalid or expired nonce. Please request a new one.');
+      throw new BadRequestException(
+        'Invalid or expired nonce. Please request a new one.',
+      );
     }
 
     // Check for nonce reuse via the WalletChallenge entity
@@ -227,7 +302,9 @@ export class AuthService {
     });
 
     if (!challenge) {
-      throw new BadRequestException('Invalid or expired nonce. Please request a new one.');
+      throw new BadRequestException(
+        'Invalid or expired nonce. Please request a new one.',
+      );
     }
 
     if (challenge.used) {
@@ -247,7 +324,11 @@ export class AuthService {
     }
 
     const message = `Sign this message to link your Stellar wallet to Lumentix.\nNonce: ${nonce}`;
-    const isValid = this.stellarService.verifySignature(publicKey, signature, message);
+    const isValid = this.stellarService.verifySignature(
+      publicKey,
+      signature,
+      message,
+    );
     if (!isValid) {
       throw new UnauthorizedException('Invalid signature. Please try again.');
     }
@@ -271,7 +352,9 @@ export class AuthService {
 
   // ─── Wallet-based login (unauthenticated) ─────────────────────────────────
 
-  async requestWalletChallenge(publicKey: string): Promise<{ nonce: string; accountAddress: string }> {
+  async requestWalletChallenge(
+    publicKey: string,
+  ): Promise<{ nonce: string; accountAddress: string }> {
     const nonce = crypto.randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
@@ -291,16 +374,32 @@ export class AuthService {
     publicKey: string,
     nonce: string,
     signature: string,
+    ip?: string,
   ): Promise<{ access_token: string; refresh_token: string }> {
     const challenge = await this.walletChallengeRepository.findOne({
       where: { nonce, used: false },
     });
-    if (!challenge) throw new BadRequestException('Invalid or expired challenge. Please request a new one.');
-    if (challenge.expiresAt.getTime() <= Date.now()) throw new BadRequestException('Challenge has expired.');
+    if (!challenge) {
+      if (ip) await this.bruteForceService.recordFailedAttempt(ip);
+      throw new BadRequestException(
+        'Invalid or expired challenge. Please request a new one.',
+      );
+    }
+    if (challenge.expiresAt.getTime() <= Date.now()) {
+      if (ip) await this.bruteForceService.recordFailedAttempt(ip);
+      throw new BadRequestException('Challenge has expired.');
+    }
 
     const message = nonce;
-    const isValid = this.stellarService.verifySignature(publicKey, signature, message);
-    if (!isValid) throw new UnauthorizedException('Invalid Stellar signature.');
+    const isValid = this.stellarService.verifySignature(
+      publicKey,
+      signature,
+      message,
+    );
+    if (!isValid) {
+      if (ip) await this.bruteForceService.recordFailedAttempt(ip);
+      throw new UnauthorizedException('Invalid Stellar signature.');
+    }
 
     challenge.used = true;
     await this.walletChallengeRepository.save(challenge);
@@ -310,8 +409,12 @@ export class AuthService {
       user = await this.usersService.createWalletUser(publicKey);
     }
 
-    const { access_token } = this.signToken((user as any).id, (user as any).role);
+    const { access_token } = this.signToken(
+      (user as any).id,
+      (user as any).role,
+    );
     const refresh_token = await this.issueRefreshToken((user as any).id);
+    if (ip) await this.bruteForceService.reset(ip);
     return { access_token, refresh_token };
   }
 
@@ -336,7 +439,8 @@ export class AuthService {
   async sendVerificationEmail(userId: string): Promise<void> {
     const user = await this.usersService.findById(userId);
     if (!user) throw new BadRequestException('User not found');
-    if (user.emailVerified) throw new BadRequestException('Email is already verified');
+    if (user.emailVerified)
+      throw new BadRequestException('Email is already verified');
 
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = await bcrypt.hash(rawToken, SALT);
@@ -347,7 +451,10 @@ export class AuthService {
       emailVerificationTokenExpiresAt: expiresAt,
     });
 
-    const baseUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
+    const baseUrl = this.configService.get<string>(
+      'FRONTEND_URL',
+      'http://localhost:3000',
+    );
     const verifyUrl = `${baseUrl}/verify-email?token=${encodeURIComponent(rawToken)}&userId=${encodeURIComponent(userId)}`;
 
     await this.mailerService.send({
@@ -358,16 +465,23 @@ export class AuthService {
     });
   }
 
-  async verifyEmail(userId: string, rawToken: string): Promise<{ verified: boolean }> {
+  async verifyEmail(
+    userId: string,
+    rawToken: string,
+  ): Promise<{ verified: boolean }> {
     const user = await this.usersService.findById(userId);
     if (!user) throw new BadRequestException('User not found');
     if (user.emailVerified) return { verified: true };
 
     if (!user.emailVerificationToken || !user.emailVerificationTokenExpiresAt) {
-      throw new BadRequestException('No verification token found. Request a new one.');
+      throw new BadRequestException(
+        'No verification token found. Request a new one.',
+      );
     }
     if (user.emailVerificationTokenExpiresAt.getTime() <= Date.now()) {
-      throw new BadRequestException('Verification token has expired. Request a new one.');
+      throw new BadRequestException(
+        'Verification token has expired. Request a new one.',
+      );
     }
 
     const isValid = await bcrypt.compare(rawToken, user.emailVerificationToken);
@@ -384,7 +498,8 @@ export class AuthService {
 
   /** Resend a verification email by address. Never reveals whether the address is registered. */
   async resendVerification(email: string): Promise<{ message: string }> {
-    const message = 'If the email exists and is not yet verified, a new verification email has been sent.';
+    const message =
+      'If the email exists and is not yet verified, a new verification email has been sent.';
     const user = await this.usersService.findByEmail(email);
     if (!user || user.emailVerified) return { message };
     await this.sendVerificationEmail(user.id);
@@ -394,7 +509,8 @@ export class AuthService {
   async resendVerificationEmail(userId: string): Promise<void> {
     const user = await this.usersService.findById(userId);
     if (!user) throw new BadRequestException('User not found');
-    if (user.emailVerified) throw new BadRequestException('Email is already verified');
+    if (user.emailVerified)
+      throw new BadRequestException('Email is already verified');
     await this.sendVerificationEmail(userId);
   }
 
@@ -409,7 +525,12 @@ export class AuthService {
     const tokenHash = await bcrypt.hash(raw, SALT);
     const expiresAt = new Date(Date.now() + REFRESH_TTL_DAYS * 86400000);
     const saved = await this.refreshTokenRepository.save(
-      this.refreshTokenRepository.create({ userId, tokenHash, expiresAt, revoked: false }),
+      this.refreshTokenRepository.create({
+        userId,
+        tokenHash,
+        expiresAt,
+        revoked: false,
+      }),
     );
     return `${saved.id}:${raw}`;
   }
@@ -423,9 +544,12 @@ export class AuthService {
    */
   private async findValidRefreshToken(rawToken: string): Promise<RefreshToken> {
     const [tokenId, secret] = rawToken.split(':');
-    if (!tokenId || !secret) throw new UnauthorizedException('Invalid refresh token.');
+    if (!tokenId || !secret)
+      throw new UnauthorizedException('Invalid refresh token.');
 
-    const record = await this.refreshTokenRepository.findOne({ where: { id: tokenId } });
+    const record = await this.refreshTokenRepository.findOne({
+      where: { id: tokenId },
+    });
     if (!record) throw new UnauthorizedException('Invalid refresh token.');
 
     if (record.revoked) {

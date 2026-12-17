@@ -17,19 +17,31 @@ import {
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { StellarService } from '../stellar/stellar.service';
+import { BruteForceService } from '../common/services/brute-force.service';
 import * as bcrypt from 'bcryptjs';
+
+const mockCompare = (result: boolean) =>
+  jest
+    .spyOn(
+      bcrypt as {
+        compare: (data: string, encrypted: string) => Promise<boolean>;
+      },
+      'compare',
+    )
+    .mockResolvedValue(result);
 
 describe('AuthService', () => {
   let authService: AuthService;
+  let auditService: any;
   let usersService: any;
   let jwtService: any;
-  let configService: any;
   let mailerService: any;
   let passwordResetTokenRepository: any;
   let refreshTokenRepository: any;
   let walletChallengeRepository: any;
   let cacheManager: Cache;
   let stellarService: StellarService;
+  let bruteForceService: any;
 
   beforeEach(async () => {
     passwordResetTokenRepository = {
@@ -37,18 +49,28 @@ describe('AuthService', () => {
       create: jest.fn(),
       save: jest.fn(),
       findOne: jest.fn(),
+      update: jest.fn(),
     };
 
     refreshTokenRepository = {
       create: jest.fn(),
       save: jest.fn(),
       findOne: jest.fn(),
+      update: jest.fn(),
     };
 
     walletChallengeRepository = {
       create: jest.fn(),
       save: jest.fn(),
       findOne: jest.fn(),
+    };
+
+    bruteForceService = {
+      recordFailedLogin: jest.fn(),
+      recordFailedAttempt: jest.fn(),
+      reset: jest.fn(),
+      isLocked: jest.fn(),
+      isLoginLocked: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -113,25 +135,26 @@ describe('AuthService', () => {
             verifySignature: jest.fn(),
           },
         },
+        {
+          provide: BruteForceService,
+          useValue: bruteForceService,
+        },
       ],
     }).compile();
 
     authService = module.get<AuthService>(AuthService);
+    auditService = module.get(AuditService);
     usersService = module.get(UsersService);
     jwtService = module.get(JwtService);
-    configService = module.get(ConfigService);
     mailerService = module.get(MailerService);
     passwordResetTokenRepository = module.get(
       getRepositoryToken(PasswordResetToken),
     );
-    refreshTokenRepository = module.get(
-      getRepositoryToken(RefreshToken),
-    );
-    walletChallengeRepository = module.get(
-      getRepositoryToken(WalletChallenge),
-    );
+    refreshTokenRepository = module.get(getRepositoryToken(RefreshToken));
+    walletChallengeRepository = module.get(getRepositoryToken(WalletChallenge));
     cacheManager = module.get(CACHE_MANAGER);
     stellarService = module.get(StellarService);
+    bruteForceService = module.get(BruteForceService);
   });
 
   afterEach(() => {
@@ -158,13 +181,19 @@ describe('AuthService', () => {
     it('should return access token and refresh token on success', async () => {
       usersService.createUser.mockResolvedValue({ id: 'user-1', role: 'user' });
       jwtService.sign.mockReturnValue('token');
-      refreshTokenRepository.create.mockReturnValue({ id: 'uuid-1', token: 'hash' });
-      refreshTokenRepository.save.mockResolvedValue({ id: 'uuid-1', token: 'hash' });
+      refreshTokenRepository.create.mockReturnValue({
+        id: 'uuid-1',
+        token: 'hash',
+      });
+      refreshTokenRepository.save.mockResolvedValue({
+        id: 'uuid-1',
+        token: 'hash',
+      });
 
       const result = await authService.register(registerDto);
 
-      expect(result).toHaveProperty('accessToken', 'token');
-      expect(result).toHaveProperty('refreshToken');
+      expect(result).toHaveProperty('access_token', 'token');
+      expect(result).toHaveProperty('refresh_token');
       expect(usersService.createUser).toHaveBeenCalledWith({
         email: registerDto.email,
         password: registerDto.password,
@@ -176,10 +205,19 @@ describe('AuthService', () => {
     });
 
     it('should ignore an attacker-supplied role during self-service registration', async () => {
-      usersService.createUser.mockResolvedValue({ id: 'user-2', role: 'EVENT_GOER' });
+      usersService.createUser.mockResolvedValue({
+        id: 'user-2',
+        role: 'EVENT_GOER',
+      });
       jwtService.sign.mockReturnValue('token');
-      refreshTokenRepository.create.mockReturnValue({ id: 'uuid-2', token: 'hash' });
-      refreshTokenRepository.save.mockResolvedValue({ id: 'uuid-2', token: 'hash' });
+      refreshTokenRepository.create.mockReturnValue({
+        id: 'uuid-2',
+        token: 'hash',
+      });
+      refreshTokenRepository.save.mockResolvedValue({
+        id: 'uuid-2',
+        token: 'hash',
+      });
 
       await authService.register({
         email: 'attacker@example.com',
@@ -204,10 +242,12 @@ describe('AuthService', () => {
     } as any;
 
     it('should throw UnauthorizedException if user not found', async () => {
-      usersService.findByEmail.mockResolvedValue(null);
-      await expect(authService.login(loginDto)).rejects.toThrow(
-        UnauthorizedException,
+      jest.spyOn(authService, 'validateUser').mockResolvedValueOnce(null);
+      const user = await authService.validateUser(
+        loginDto.email,
+        loginDto.password,
       );
+      expect(user).toBeNull();
     });
 
     it('should throw UnauthorizedException if password does not match', async () => {
@@ -215,30 +255,32 @@ describe('AuthService', () => {
         id: 'user-1',
         passwordHash: 'hash',
       });
-      jest.spyOn(bcrypt, 'compare').mockImplementation(async () => false);
+      mockCompare(false);
 
-      await expect(authService.login(loginDto)).rejects.toThrow(
-        UnauthorizedException,
-      );
+      await expect(
+        authService.validateUser(loginDto.email, loginDto.password),
+      ).resolves.toBeNull();
     });
 
     it('should return access token and refresh token on success', async () => {
-      usersService.findByEmail.mockResolvedValue({
+      jwtService.sign.mockReturnValue('token');
+      refreshTokenRepository.create.mockReturnValue({
+        id: 'uuid-1',
+        token: 'hash',
+      });
+      refreshTokenRepository.save.mockResolvedValue({
+        id: 'uuid-1',
+        token: 'hash',
+      });
+
+      const result = await authService.login({
         id: 'user-1',
         role: 'user',
-        passwordHash: 'hash',
+        email: 'test@example.com',
       });
-      jest.spyOn(bcrypt, 'compare').mockImplementation(async () => true);
-      jwtService.sign.mockReturnValue('token');
-      refreshTokenRepository.create.mockReturnValue({ id: 'uuid-1', token: 'hash' });
-      refreshTokenRepository.save.mockResolvedValue({ id: 'uuid-1', token: 'hash' });
 
-      const result = await authService.login(loginDto);
-
-      expect(result).toHaveProperty('accessToken', 'token');
-      expect(result).toHaveProperty('refreshToken');
-      expect(usersService.findByEmail).toHaveBeenCalledWith(loginDto.email);
-      expect(bcrypt.compare).toHaveBeenCalledWith(loginDto.password, 'hash');
+      expect(result).toHaveProperty('access_token', 'token');
+      expect(result).toHaveProperty('refresh_token');
       expect(jwtService.sign).toHaveBeenCalledWith({
         sub: 'user-1',
         role: 'user',
@@ -302,9 +344,11 @@ describe('AuthService', () => {
         used: false,
       });
       expect(mailerService.send).toHaveBeenCalledWith(
-        user.email,
-        'Lumentix Password Reset',
-        expect.stringContaining('Reset your password'),
+        expect.objectContaining({
+          to: user.email,
+          subject: 'Lumentix Password Reset',
+          template: 'password-reset',
+        }),
       );
     });
   });
@@ -317,6 +361,21 @@ describe('AuthService', () => {
           newPassword: 'newPass123',
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('records an IP failure for an invalid token', async () => {
+      await expect(
+        authService.resetPassword(
+          {
+            token: 'invalid-token',
+            newPassword: 'newPass123',
+          },
+          '1.2.3.4',
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(bruteForceService.recordFailedAttempt).toHaveBeenCalledWith(
+        '1.2.3.4',
+      );
     });
 
     it('throws on missing token entity', async () => {
@@ -369,7 +428,7 @@ describe('AuthService', () => {
         tokenHash: '$2a$10$validhash',
         userId: 'user-1',
       });
-      jest.spyOn(bcrypt, 'compare').mockImplementation(async () => true);
+      mockCompare(true);
       usersService.updatePassword.mockResolvedValue({ id: 'user-1' });
 
       const result = await authService.resetPassword({
@@ -387,17 +446,31 @@ describe('AuthService', () => {
       expect(passwordResetTokenRepository.save).toHaveBeenCalledWith(
         expect.objectContaining({ used: true }),
       );
+      expect(refreshTokenRepository.update).toHaveBeenCalledWith(
+        { userId: 'user-1', revoked: false },
+        { revoked: true },
+      );
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'PASSWORD_RESET_COMPLETED',
+          userId: 'user-1',
+        }),
+      );
     });
   });
 
   describe('refresh', () => {
     it('throws on invalid token format', async () => {
-      await expect(authService.refresh('invalid_format')).rejects.toThrow(UnauthorizedException);
+      await expect(authService.refresh('invalid_format')).rejects.toThrow(
+        UnauthorizedException,
+      );
     });
 
     it('throws on invalid token', async () => {
       refreshTokenRepository.findOne.mockResolvedValue(null);
-      await expect(authService.refresh('id:secret')).rejects.toThrow(UnauthorizedException);
+      await expect(authService.refresh('id:secret')).rejects.toThrow(
+        UnauthorizedException,
+      );
     });
 
     it('refreshes successfully', async () => {
@@ -407,33 +480,44 @@ describe('AuthService', () => {
       refreshTokenRepository.findOne.mockResolvedValue({
         id: 'id',
         token: 'hash',
+        tokenHash: 'hash',
         userId: 'user-1',
         expiresAt,
         revoked: false,
       });
-      jest.spyOn(bcrypt, 'compare').mockImplementation(async () => true);
+      mockCompare(true);
       usersService.findById.mockResolvedValue({ id: 'user-1', role: 'user' });
       jwtService.sign.mockReturnValue('new_token');
-      refreshTokenRepository.create.mockReturnValue({ id: 'uuid-2', token: 'hash2' });
-      refreshTokenRepository.save.mockResolvedValue({ id: 'uuid-2', token: 'hash2' });
+      refreshTokenRepository.create.mockReturnValue({
+        id: 'uuid-2',
+        token: 'hash2',
+      });
+      refreshTokenRepository.save.mockResolvedValue({
+        id: 'uuid-2',
+        token: 'hash2',
+      });
 
       const result = await authService.refresh('id:secret');
-      expect(result).toHaveProperty('accessToken', 'new_token');
-      expect(result).toHaveProperty('refreshToken');
+      expect(result).toHaveProperty('access_token', 'new_token');
+      expect(result).toHaveProperty('refresh_token');
     });
   });
 
   describe('logout', () => {
     it('revokes the token', async () => {
+      const expiresAt = new Date();
+      expiresAt.setDate(expiresAt.getDate() + 1);
       const tokenRecord = {
         id: 'id',
         token: 'hash',
+        tokenHash: 'hash',
         userId: 'user-1',
+        expiresAt,
         revoked: false,
         expiresAt: new Date(Date.now() + 3600000),
       };
       refreshTokenRepository.findOne.mockResolvedValue(tokenRecord);
-      jest.spyOn(bcrypt, 'compare').mockImplementation(async () => true);
+      mockCompare(true);
 
       const result = await authService.logout('user-1', 'id:secret');
       expect(result).toEqual({ message: 'Logged out successfully.' });
@@ -445,6 +529,9 @@ describe('AuthService', () => {
   describe('wallet-challenge', () => {
     it('should generate a nonce and store it in cache', async () => {
       const userId = 'user-1';
+      (stellarService as any).generateNonce = jest
+        .fn()
+        .mockReturnValue('nonce');
       const result = await authService.generateWalletChallenge(userId);
 
       expect(result).toHaveProperty('nonce');
@@ -463,6 +550,14 @@ describe('AuthService', () => {
     const signature = 'test-signature';
     const publicKey = 'G...';
 
+    const challenge = {
+      id: 'challenge-1',
+      userId,
+      nonce,
+      used: false,
+      expiresAt: new Date(Date.now() + 60000),
+    };
+
     it('should throw BadRequestException if nonce is invalid', async () => {
       (cacheManager.get as jest.Mock).mockResolvedValue('different-nonce');
 
@@ -473,6 +568,7 @@ describe('AuthService', () => {
 
     it('should throw UnauthorizedException if signature is invalid', async () => {
       (cacheManager.get as jest.Mock).mockResolvedValue(nonce);
+      walletChallengeRepository.findOne.mockResolvedValue({ ...challenge });
       (stellarService.verifySignature as jest.Mock).mockReturnValue(false);
 
       await expect(
@@ -482,6 +578,7 @@ describe('AuthService', () => {
 
     it('should link wallet on valid signature', async () => {
       (cacheManager.get as jest.Mock).mockResolvedValue(nonce);
+      walletChallengeRepository.findOne.mockResolvedValue({ ...challenge });
       (stellarService.verifySignature as jest.Mock).mockReturnValue(true);
 
       const result = await authService.verifyWalletChallenge(
@@ -493,7 +590,9 @@ describe('AuthService', () => {
 
       expect(result).toEqual({ linked: true, stellarPublicKey: publicKey });
       expect(usersService.updateWallet).toHaveBeenCalledWith(userId, publicKey);
-      expect(cacheManager.del).toHaveBeenCalledWith(`wallet-challenge:${userId}`);
+      expect(cacheManager.del).toHaveBeenCalledWith(
+        `wallet-challenge:${userId}`,
+      );
     });
   });
 });

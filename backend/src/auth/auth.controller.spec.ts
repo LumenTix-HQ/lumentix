@@ -15,6 +15,9 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { WalletChallenge } from './entities/wallet-challenge.entity';
+import { AuditService } from '../audit/audit.service';
+import { StellarService } from '../stellar/stellar.service';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 
 describe('AuthController', () => {
   let controller: AuthController;
@@ -55,6 +58,18 @@ describe('AuthController', () => {
           useValue: {
             send: jest.fn(),
           },
+        },
+        {
+          provide: AuditService,
+          useValue: { log: jest.fn() },
+        },
+        {
+          provide: StellarService,
+          useValue: { verifySignature: jest.fn() },
+        },
+        {
+          provide: CACHE_MANAGER,
+          useValue: { get: jest.fn(), set: jest.fn(), del: jest.fn() },
         },
         {
           provide: BruteForceService,
@@ -104,6 +119,31 @@ describe('AuthController', () => {
     expect(AuthController.prototype.login).toBeDefined();
   });
 
+  it('should return tokens from the authenticated user', async () => {
+    const authService = module.get<AuthService>(AuthService);
+    const tokens = { access_token: 'token', refresh_token: 'refresh' };
+    jest.spyOn(authService, 'login').mockResolvedValue(tokens as any);
+
+    const request = {
+      user: { id: 'user-1', email: 'x', role: 'user' },
+    } as unknown as any;
+
+    await expect(controller.login(request)).resolves.toBe(tokens);
+  });
+
+  it('should propagate an unauthorized login error', async () => {
+    const authService = module.get<AuthService>(AuthService);
+    jest
+      .spyOn(authService, 'login')
+      .mockRejectedValueOnce(new UnauthorizedException());
+
+    const request = {
+      user: { id: 'user-1', email: 'x', role: 'user' },
+    } as unknown as any;
+
+    await expect(controller.login(request)).rejects.toThrow(
+      UnauthorizedException,
+    );
   it('logs in the user the guard authenticated', async () => {
     const authService = module.get<AuthService>(AuthService);
     jest
