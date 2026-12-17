@@ -1,4 +1,5 @@
 import { assertPublicHttpsUrl } from '../common/security/safe-url';
+import { enqueueCancelEvent } from './jobs/enqueue-cancel-event';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue } from 'bull';
 import {
@@ -497,10 +498,7 @@ export class EventsService {
       resourceId: id,
     });
 
-    const job = await this.eventsQueue.add('cancel-event', { eventId: id }, {
-      attempts: 5,
-      backoff: { type: 'exponential', delay: 5000 },
-    });
+    const job = await enqueueCancelEvent(this.eventsQueue, id);
 
     this.queueLifecycleEmail(saved).catch(() => undefined);
     return { status: 'cancellation_in_progress', jobId: job.id, eventId: id };
@@ -537,7 +535,17 @@ export class EventsService {
     if (event.organizerId !== callerId) {
       throw new ForbiddenException('You are not the organiser of this event.');
     }
-    await this.eventRepository.remove(event);
+    if (
+      event.status !== EventStatus.DRAFT ||
+      event.escrowPublicKey ||
+      (await this.ticketRepository.count({ where: { eventId: id } })) > 0 ||
+      (await this.paymentRepository.count({ where: { eventId: id } })) > 0
+    ) {
+      throw new ConflictException(
+        'Only an unsold draft event without an escrow account can be deleted. Cancel it instead.',
+      );
+    }
+    await this.eventRepository.softRemove(event);
     await this.eventCacheService.invalidateCacheEntry(id);
   }
 
@@ -894,6 +902,11 @@ export class EventsService {
       }
     }
 
+    const newlyCancelled = targetEvents.filter(
+      (e) =>
+        dto.status === EventStatus.CANCELLED && e.status !== EventStatus.CANCELLED,
+    );
+
     for (const event of targetEvents) {
       if (dto.status !== undefined) {
         event.status = dto.status;
@@ -906,6 +919,9 @@ export class EventsService {
     const saved = await this.eventRepository.save(targetEvents);
     await Promise.all(
       saved.map((event) => this.eventCacheService.invalidateCacheEntry(event.id)),
+    );
+    await Promise.all(
+      newlyCancelled.map((e) => enqueueCancelEvent(this.eventsQueue, e.id)),
     );
     return { updatedEvents: saved };
   }

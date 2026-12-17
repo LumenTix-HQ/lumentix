@@ -1,3 +1,4 @@
+import { BullModule } from '@nestjs/bull';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AdminController } from './admin.controller';
@@ -17,6 +18,7 @@ import { EventCacheService } from '../events/cache/event-cache.service';
   imports: [
     TypeOrmModule.forFeature([Event, User, RoleRequest, RefreshToken]),
     StellarWebhookModule,
+    BullModule.registerQueue({ name: 'events' }),
     AuditModule,
     MailerModule,
   ],

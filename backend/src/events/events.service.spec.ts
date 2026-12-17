@@ -311,12 +311,17 @@ describe('EventsService', () => {
 
   describe('deleteEvent', () => {
     it('should delete the event', async () => {
-      mockRepo.findOne.mockResolvedValue(mockEvent);
-      mockRepo.remove.mockResolvedValue(mockEvent);
+      mockRepo.findOne.mockResolvedValue({
+        ...mockEvent,
+        status: 'draft',
+        escrowPublicKey: null,
+      });
+      mockRepo.count.mockResolvedValue(0);
+      mockRepo.softRemove = jest.fn().mockResolvedValue(mockEvent);
 
       await service.deleteEvent('uuid-1', 'organizer-1');
 
-      expect(mockRepo.remove).toHaveBeenCalledWith(
+      expect(mockRepo.softRemove).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'uuid-1' }),
       );
     });
