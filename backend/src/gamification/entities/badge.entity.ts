@@ -21,7 +21,7 @@ export class Badge {
   description: string | null;
 
   /** URL or icon identifier for the badge artwork */
-  @Column({ nullable: true })
+  @Column({ type: 'varchar', nullable: true })
   iconUrl: string | null;
 
   /** XP reward granted when this badge is first earned */

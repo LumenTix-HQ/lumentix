@@ -9,7 +9,7 @@ import { EventsService } from '../events/events.service';
 import { TicketsService } from '../tickets/tickets.service';
 import { PaymentsService } from '../payments/payments.service';
 
-interface TestResult {
+export interface TestResult {
   testName: string;
   passed: boolean;
   duration: number;
@@ -17,7 +17,7 @@ interface TestResult {
   details?: any;
 }
 
-interface LoadTestResult {
+export interface LoadTestResult {
   testName: string;
   totalRequests: number;
   successfulRequests: number;
@@ -29,7 +29,7 @@ interface LoadTestResult {
   errorRate: number;
 }
 
-interface EdgeCaseResult {
+export interface EdgeCaseResult {
   testCase: string;
   passed: boolean;
   description: string;
@@ -328,12 +328,15 @@ export class TestingService {
       }
 
       const event = await this.eventRepository.findOne({ where: { id: eventId } });
+      if (!event) {
+        throw new Error('Event not found');
+      }
       const ticket = this.ticketRepository.create({
         eventId,
-        userId: testUser.id,
+        ownerId: testUser.id,
         status: 'valid',
-        price: event.ticketPrice,
-        currency: event.currency,
+        assetCode: event.currency,
+        transactionHash: `test-${startTime}`,
       });
 
       await this.ticketRepository.save(ticket);
@@ -554,13 +557,13 @@ export class TestingService {
     const testName = 'concurrent_purchases';
     try {
       // Simulate concurrent ticket purchases
-      const tickets = Array.from({ length: 5 }, () =>
+      const tickets = Array.from({ length: 5 }, (_, index) =>
         this.ticketRepository.create({
           eventId: event.id,
-          userId: 'test-user-id',
+          ownerId: 'test-user-id',
           status: 'valid',
-          price: event.ticketPrice,
-          currency: event.currency,
+          assetCode: event.currency,
+          transactionHash: `test-concurrent-${index}`,
         }),
       );
 

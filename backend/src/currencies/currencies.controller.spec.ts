@@ -1,6 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { CurrenciesController } from './currencies.controller';
 import { CurrenciesService } from './currencies.service';
+import { CurrencyRateService } from './services/currency-rate.service';
+import { CheckoutCurrencyService } from './checkout-currency.service';
 
 describe('CurrenciesController', () => {
   let controller: CurrenciesController;
@@ -10,6 +12,8 @@ describe('CurrenciesController', () => {
       controllers: [CurrenciesController],
       providers: [
         CurrenciesService,
+        { provide: CurrencyRateService, useValue: {} },
+        { provide: CheckoutCurrencyService, useValue: {} },
         {
           provide: 'CurrencyRepository',
           useValue: {
