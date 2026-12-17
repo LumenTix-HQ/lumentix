@@ -64,6 +64,8 @@ describe('a11y helpers (#1434)', () => {
       const regions = document.querySelectorAll('[aria-live="polite"]');
       expect(regions).toHaveLength(1);
       expect(regions[0]).toHaveAttribute('role', 'status');
+      expect(regions[0]).toHaveAttribute('aria-live', 'polite');
+      expect(regions[0]).toHaveAttribute('aria-atomic', 'true');
       expect(regions[0]).toHaveTextContent('Seat C8 selected');
     });
   });
@@ -107,6 +109,14 @@ describe('a11y helpers (#1434)', () => {
 
     it('accepts inputs labelled via label[for]', () => {
       const root = fixture(`<label for="email">Email</label><input id="email" type="email" />`);
+      expect(validateA11yCompliance(root)).toEqual([]);
+    });
+
+    it('accepts inputs labelled via aria-labelledby', () => {
+      const root = fixture(`
+        <span id="email-label">Email</span>
+        <input type="email" aria-labelledby="email-label" />
+      `);
       expect(validateA11yCompliance(root)).toEqual([]);
     });
   });
