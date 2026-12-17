@@ -88,7 +88,7 @@ const mockRepo = {
   save: jest.fn(),
   findOne: jest.fn(),
   find: jest.fn(),
-  findAndCount: jest.fn(),
+  findAndCount: jest.fn().mockResolvedValue([[], 0]),
   remove: jest.fn(),
   count: jest.fn().mockResolvedValue(0),
   createQueryBuilder: jest.fn(),

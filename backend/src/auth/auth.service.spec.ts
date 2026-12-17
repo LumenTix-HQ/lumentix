@@ -33,6 +33,7 @@ describe('AuthService', () => {
 
   beforeEach(async () => {
     passwordResetTokenRepository = {
+      update: jest.fn(),
       create: jest.fn(),
       save: jest.fn(),
       findOne: jest.fn(),
@@ -429,6 +430,7 @@ describe('AuthService', () => {
         token: 'hash',
         userId: 'user-1',
         revoked: false,
+        expiresAt: new Date(Date.now() + 3600000),
       };
       refreshTokenRepository.findOne.mockResolvedValue(tokenRecord);
       jest.spyOn(bcrypt, 'compare').mockImplementation(async () => true);

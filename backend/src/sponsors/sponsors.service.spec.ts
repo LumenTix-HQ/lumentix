@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 import { Test, TestingModule } from '@nestjs/testing';
 import { SponsorsService } from './sponsors.service';
 import { EventsService } from '../events/events.service';
@@ -36,7 +37,9 @@ describe('SponsorsService', () => {
           useValue: { getEventById: jest.fn() },
         },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     service = module.get<SponsorsService>(SponsorsService);
     tierRepo = module.get(getRepositoryToken(SponsorTier));
@@ -173,7 +176,9 @@ describe('SponsorsService — funding progress and escrow distribution', () => {
         { provide: StellarService, useValue: stellarService },
         { provide: AuditService, useValue: auditService },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     service = module.get(SponsorsService);
   });

@@ -25,7 +25,6 @@ const RESOLVE_SUFFIXES = ['', '.ts', '.js', '.json', '/index.ts', '/index.js'];
 const UNREGISTERED_MODULE_ALLOWLIST: Record<string, string> = {
   'src/auth/mfa/mfa.module.ts':
     'MFA endpoints exist but login does not enforce MFA yet; wiring needs a product decision',
-  'src/common/storage/storage.module.ts': 'helper module with no consumer yet',
   'src/common/upload/upload.module.ts': 'helper module with no consumer yet',
 };
 

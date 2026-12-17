@@ -1,3 +1,4 @@
+import { autoMock } from '../test-utils/auto-mock';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import {
@@ -60,7 +61,9 @@ describe('RegistrationsService', () => {
         { provide: AuditService, useValue: auditService },
         { provide: DataSource, useValue: dataSource },
       ],
-    }).compile();
+    })
+      .useMocker(autoMock)
+      .compile();
 
     service = module.get(RegistrationsService);
   });
@@ -72,7 +75,7 @@ describe('RegistrationsService', () => {
       eventsService.getEventById.mockResolvedValue({
         ...PUBLISHED_EVENT,
         status: EventStatus.DRAFT,
-      } as Event);
+      } as any);
 
       await expect(service.register('event-1', 'user-1')).rejects.toThrow(
         BadRequestException,
@@ -80,7 +83,7 @@ describe('RegistrationsService', () => {
     });
 
     it('throws ConflictException on unique constraint violation', async () => {
-      eventsService.getEventById.mockResolvedValue(PUBLISHED_EVENT);
+      eventsService.getEventById.mockResolvedValue(PUBLISHED_EVENT as any);
       registrationRepo.count.mockResolvedValue(5); // under capacity
       const error = new Error('unique constraint violation') as any;
       error.code = '23505'; // PostgreSQL unique_violation error code
@@ -92,7 +95,7 @@ describe('RegistrationsService', () => {
     });
 
     it('creates WAITLISTED registration when event is at capacity', async () => {
-      eventsService.getEventById.mockResolvedValue(PUBLISHED_EVENT);
+      eventsService.getEventById.mockResolvedValue(PUBLISHED_EVENT as any);
       registrationRepo.findOne.mockResolvedValue(null); // no duplicate
       registrationRepo.count.mockResolvedValue(10); // at capacity
       const created = { ...ACTIVE_REGISTRATION, status: RegistrationStatus.WAITLISTED };
@@ -105,7 +108,7 @@ describe('RegistrationsService', () => {
     });
 
     it('creates PENDING registration when event has capacity', async () => {
-      eventsService.getEventById.mockResolvedValue(PUBLISHED_EVENT);
+      eventsService.getEventById.mockResolvedValue(PUBLISHED_EVENT as any);
       registrationRepo.findOne.mockResolvedValue(null);
       registrationRepo.count.mockResolvedValue(5); // under capacity
       const created = { ...ACTIVE_REGISTRATION, status: RegistrationStatus.PENDING };
@@ -121,7 +124,7 @@ describe('RegistrationsService', () => {
       eventsService.getEventById.mockResolvedValue({
         ...PUBLISHED_EVENT,
         maxAttendees: null,
-      } as any);
+      });
       registrationRepo.findOne.mockResolvedValue(null);
       const created = { ...ACTIVE_REGISTRATION, status: RegistrationStatus.PENDING };
       registrationRepo.create.mockReturnValue(created);
