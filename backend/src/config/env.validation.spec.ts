@@ -22,6 +22,7 @@ function buildEnv(overrides: Record<string, unknown> = {}): Record<string, unkno
     MAIL_FROM: 'noreply@test.com',
     WEBHOOK_SECRET: 'webhook-secret',
     INTERNAL_SECRET: 'internal-secret',
+    ESCROW_ENCRYPTION_SECRET: 'e'.repeat(32),
     GOOGLE_CLIENT_ID: 'google-client-id',
     GOOGLE_CLIENT_SECRET: 'google-client-secret',
     GOOGLE_CALLBACK_URL: 'http://localhost:3000/auth/google/callback',

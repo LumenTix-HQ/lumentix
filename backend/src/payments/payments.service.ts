@@ -366,15 +366,6 @@ export class PaymentsService {
     userId: string,
   ): Promise<Payment> {
 
-    let txRecord: Horizon.ServerApi.TransactionRecord;
-    try {
-      txRecord = await this.stellarService.getTransaction(transactionHash);
-    } catch {
-      throw new BadRequestException(
-        `Transaction "${transactionHash}" not found on the Stellar network.`,
-      );
-    }
-
     // Reject duplicate transaction hash submissions (replay attack prevention)
     const existingByHash = await this.paymentsRepository.findOne({
       where: { transactionHash },
@@ -382,6 +373,15 @@ export class PaymentsService {
     if (existingByHash) {
       throw new ConflictException(
         'This transaction has already been used to confirm a payment.',
+      );
+    }
+
+    let txRecord: Horizon.ServerApi.TransactionRecord;
+    try {
+      txRecord = await this.stellarService.getTransaction(transactionHash);
+    } catch {
+      throw new BadRequestException(
+        `Transaction "${transactionHash}" not found on the Stellar network.`,
       );
     }
 

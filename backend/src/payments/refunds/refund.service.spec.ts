@@ -40,6 +40,7 @@ const CONFIRMED_PAYMENT = {
   userId: 'user-1',
   amount: 10,
   currency: 'XLM',
+  transactionHash: 'tx-original',
   status: PaymentStatus.CONFIRMED,
   createdAt: new Date(Date.now() - 1 * 60 * 60 * 1000), // 1h ago
 } as Payment;
@@ -217,7 +218,7 @@ describe('RefundService', () => {
       await service.refundEvent('event-1');
 
       expect(ticketsRepo.update).toHaveBeenCalledWith(
-        { eventId: 'event-1', ownerId: 'user-1' },
+        { transactionHash: 'tx-original' },
         { status: 'refunded' },
       );
     });
@@ -464,7 +465,7 @@ describe('RefundService', () => {
       await service.refundSinglePayment('pay-1');
 
       expect(ticketsRepo.update).toHaveBeenCalledWith(
-        { eventId: 'event-1', ownerId: 'user-1' },
+        { transactionHash: 'tx-original' },
         { status: 'refunded' },
       );
     });

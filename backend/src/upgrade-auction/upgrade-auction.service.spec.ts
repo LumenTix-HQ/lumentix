@@ -118,7 +118,7 @@ describe('UpgradeAuctionService.placeUpgradeBid', () => {
     };
   }
 
-  const AUCTION = { id: 'auction-1', status: 'open', startingPrice: 100, minIncrement: 5, slotsAvailable: 1 };
+  const AUCTION = { id: 'auction-1', eventId: 'event-1', status: 'open', startingPrice: 100, minIncrement: 5, slotsAvailable: 1 };
 
   it('accepts a single valid bid at or above the starting price', async () => {
     const { service, ticketsService } = await buildService(AUCTION);

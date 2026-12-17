@@ -132,10 +132,9 @@ export class StellarWebhookService implements OnModuleInit, OnModuleDestroy {
     this.clearReconnectTimer();
 
     const delay = Math.min(
-      INITIAL_RECONNECT_DELAY_MS * Math.pow(BACKOFF_MULTIPLIER, this.reconnectAttempts),
+      INITIAL_RECONNECT_DELAY_MS * Math.pow(BACKOFF_MULTIPLIER, this.reconnectAttempts - 1),
       MAX_RECONNECT_DELAY_MS,
     );
-    this.reconnectAttempts++;
     this.logger.warn(`Scheduling Stellar stream reconnect in ${delay}ms (attempt ${this.reconnectAttempts})`);
 
     this.reconnectTimer = setTimeout(() => {
