@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Event, VipTier, SeatCategoryName, Seat } from "@/types/event";
+import { Event, Seat } from "@/types/event";
 import { formatPrice } from "@/types/event";
 import SeatMap from "@/components/venues/SeatMap";
 import VenueMap from "@/components/VenueMap";

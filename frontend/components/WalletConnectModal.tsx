@@ -2,7 +2,7 @@
 
 import React, { useState, useCallback } from 'react';
 import { useWallet } from '@/contexts/WalletContext';
-import { WalletType, NetworkType } from '@/types/wallet';
+import { NetworkType } from '@/types/wallet';
 
 interface WalletConnectModalProps {
   isOpen: boolean;

@@ -85,8 +85,8 @@ export default function EmailCampaignsPage() {
           }),
       );
       setAnalytics(analyticsMap);
-    } catch (err: any) {
-      setError(err.message ?? 'Failed to load campaigns.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to load campaigns.');
     } finally {
       setLoading(false);
     }
@@ -111,8 +111,8 @@ export default function EmailCampaignsPage() {
       const updated = await apiPost<EmailCampaign>(`/campaigns/${sendTarget.id}/send`);
       setCampaigns(prev => prev.map(c => c.id === updated.id ? updated : c));
       notify(`"${updated.subject}" sent to ${updated.recipientCount.toLocaleString()} recipients!`);
-    } catch (err: any) {
-      notify(err.message ?? 'Failed to send campaign.', 'err');
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : 'Failed to send campaign.', 'err');
     } finally {
       setSendTarget(null);
     }
@@ -124,8 +124,8 @@ export default function EmailCampaignsPage() {
       const updated = await apiClient.cancelEmailCampaign(campaign.id, token) as EmailCampaign;
       setCampaigns(prev => prev.map(c => c.id === updated.id ? updated : c));
       notify('Campaign cancelled.');
-    } catch (err: any) {
-      notify(err.message ?? 'Failed to cancel.', 'err');
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : 'Failed to cancel.', 'err');
     }
   };
 

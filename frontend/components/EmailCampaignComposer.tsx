@@ -45,8 +45,8 @@ export function EmailCampaignComposer({ events, onCreated, onCancel }: Props) {
     try {
       const created = await apiPost<EmailCampaign>('/campaigns', payload);
       onCreated(created);
-    } catch (err: any) {
-      setError(err.message ?? 'Failed to create campaign.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to create campaign.');
     } finally {
       setSubmitting(false);
     }

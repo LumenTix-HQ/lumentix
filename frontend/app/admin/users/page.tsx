@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiGet, apiPatch } from '@/lib/api-client';
+import { apiGet } from '@/lib/api-client';
 import AdminNav from '@/components/AdminNav';
 import {
   search_users,
@@ -9,7 +9,6 @@ import {
   suspend_user_account,
   reactivate_user_account,
   type AdminRole,
-  type AdminStatus,
   type AdminUser,
   type AdminUserPage,
 } from '@/lib/admin';
