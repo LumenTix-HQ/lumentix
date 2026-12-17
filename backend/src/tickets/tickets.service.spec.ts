@@ -328,7 +328,8 @@ describe('TicketsService', () => {
       status: 'valid',
       assetCode: 'TICKET',
       eventId: 'e1',
-      transferHistory: [{ to: 'u2' }],
+      transferHistory: [],
+      pendingTransfer: { recipientUserId: 'u2', recipientPublicKey: 'GRECIPIENT' },
     };
     const validEvent = { id: 'e1', escrowPublicKey: 'GESCROW' };
     const validRecipient = { id: 'u2', stellarPublicKey: 'GRECIPIENT' };
@@ -342,7 +343,8 @@ describe('TicketsService', () => {
     };
 
     beforeEach(() => {
-      repo.findOne.mockResolvedValue(validTicket);
+      repo.findOne.mockResolvedValue({ ...validTicket });
+      Object.assign(repo, { count: jest.fn().mockResolvedValue(0) });
       jest.spyOn(service['eventRepo'], 'findOne').mockResolvedValue(validEvent);
       jest.spyOn(service['userRepo'], 'findOne').mockResolvedValue(validRecipient);
       stellarServiceMock.getTransaction.mockResolvedValue({ id: 'tx_hash' });

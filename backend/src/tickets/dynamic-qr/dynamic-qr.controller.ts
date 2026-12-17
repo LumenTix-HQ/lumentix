@@ -90,7 +90,7 @@ export class DynamicQrController {
     const result = await this.dynamicQrService.validateTimeOtp(
       dto.ticketId,
       dto.otp,
-      dto.validatorTimestampMs,
+      req.user,
       validatorIp,
     );
 

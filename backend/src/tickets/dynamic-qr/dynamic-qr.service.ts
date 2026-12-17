@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
   Inject,
   Logger,
 } from '@nestjs/common';
@@ -12,6 +13,8 @@ import * as crypto from 'crypto';
 import * as qrcode from 'qrcode';
 import Redis from 'ioredis';
 import { TicketEntity } from '../entities/ticket.entity';
+import { Event } from '../../events/entities/event.entity';
+import { AuditService } from '../../audit/audit.service';
 import { REDIS_CLIENT } from '../../common/redis/redis.provider';
 
 @Injectable()
@@ -29,10 +32,16 @@ export class DynamicQrService {
     private readonly configService: ConfigService,
     @Inject(REDIS_CLIENT)
     private readonly redis: Redis,
+    @InjectRepository(Event)
+    private readonly eventRepository: Repository<Event>,
+    private readonly auditService: AuditService,
   ) {}
 
   private getTicketSecret(ticketId: string): Buffer {
-    const signingSecret = this.configService.get<string>('TICKET_SIGNING_SECRET') || 'default_secret';
+    const signingSecret = this.configService.get<string>('TICKET_SIGNING_SECRET');
+    if (!signingSecret) {
+      throw new Error('TICKET_SIGNING_SECRET is not configured');
+    }
     return crypto
       .createHmac('sha256', signingSecret)
       .update(ticketId)
@@ -112,7 +121,7 @@ export class DynamicQrService {
   async validateTimeOtp(
     ticketId: string,
     otp: string,
-    validatorTimestampMs?: number,
+    actor: { id: string; role: string },
     validatorIp?: string,
   ): Promise<{
     valid: boolean;
@@ -137,10 +146,17 @@ export class DynamicQrService {
       throw new NotFoundException(`Ticket with id "${ticketId}" not found`);
     }
 
+    const event = await this.eventRepository.findOne({
+      where: { id: ticket.eventId },
+    });
+    if (actor.role !== 'admin' && event?.organizerId !== actor.id) {
+      throw new ForbiddenException('You cannot check in attendees for this event');
+    }
+
     if (ticket.status === 'used') {
       return {
         valid: false,
-        counter: this.getCurrentCounter(validatorTimestampMs),
+        counter: this.getCurrentCounter(),
         message: 'Ticket has already been used',
       };
     }
@@ -148,14 +164,14 @@ export class DynamicQrService {
     if (ticket.status !== 'valid') {
       return {
         valid: false,
-        counter: this.getCurrentCounter(validatorTimestampMs),
+        counter: this.getCurrentCounter(),
         message: `Ticket is no longer valid (status: ${ticket.status})`,
       };
     }
 
     const secret = this.getTicketSecret(ticketId);
-    const timestampMs = validatorTimestampMs || Date.now();
-    const counter = this.getCurrentCounter(timestampMs);
+    // Server time only: a client clock would let an old screenshot replay.
+    const counter = this.getCurrentCounter();
 
     const candidates = [
       { step: counter - 1, otpVal: parseInt(this.generateOtp(counter - 1, secret), 10) },
@@ -194,8 +210,23 @@ export class DynamicQrService {
     }
 
     // Transition ticket check-in status to 'used', ensuring consistency with verifyTicket()
-    ticket.status = 'used';
-    await this.ticketRepository.save(ticket);
+    const updated = await this.ticketRepository.update(
+      { id: ticket.id, status: 'valid' },
+      { status: 'used' },
+    );
+    if (updated.affected !== 1) {
+      return {
+        valid: false,
+        counter: matched.step,
+        message: 'Ticket has already been used',
+      };
+    }
+    await this.auditService.log({
+      action: 'TICKET_CHECKED_IN' as never,
+      userId: actor.id,
+      resourceId: ticket.id,
+      meta: { eventId: ticket.eventId, method: 'dynamic_qr' },
+    });
 
     // Reset rate-limit counter upon successful check-in
     if (this.redis) {
