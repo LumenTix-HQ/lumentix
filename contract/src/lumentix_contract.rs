@@ -4985,6 +4985,8 @@ impl LumentixContract {
     /// Propose a contract upgrade by specifying a new WASM hash.
     /// Only governance members can propose upgrades.
     /// Validates that the same WASM hash has not already been proposed.
+    /// Captures the member set and rounds the configured approval threshold up
+    /// to the next whole vote for this proposal.
     pub fn propose_upgrade(
         env: Env,
         proposer: Address,
@@ -5020,8 +5022,10 @@ impl LumentixContract {
 
         let created_at = env.ledger().timestamp();
         let voting_deadline = created_at + config.voting_period_seconds;
-        let required_yes_votes = (config.governance_members.len() as u64
+        let total_voters = config.governance_members.len() as u64;
+        let required_yes_votes = ((total_voters
             * config.required_approval_percentage as u64
+            + 99)
             / 100) as u32;
 
         let proposal = UpgradeProposal {
@@ -5040,6 +5044,11 @@ impl LumentixContract {
 
         storage::set_upgrade_proposal(&env, proposal_id, &proposal);
         storage::set_upgrade_proposal_hash(&env, &new_wasm_hash, proposal_id);
+        storage::set_upgrade_proposal_members(
+            &env,
+            proposal_id,
+            &config.governance_members,
+        );
 
         UpgradeProposed::emit(
             &env,
@@ -5054,7 +5063,7 @@ impl LumentixContract {
     }
 
     /// Vote on an upgrade proposal.
-    /// Only governance members can vote.
+    /// Only members captured when the proposal was created can vote.
     /// Each member can only vote once per proposal.
     pub fn vote_on_upgrade(
         env: Env,
@@ -5064,21 +5073,13 @@ impl LumentixContract {
     ) -> Result<(), LumentixError> {
         voter.require_auth();
 
-        let config = storage::get_upgrade_governance_config(&env);
+        let mut proposal = storage::get_upgrade_proposal(&env, proposal_id)?;
 
-        // Verify voter is a governance member
-        let mut is_member = false;
-        for i in 0..config.governance_members.len() {
-            if config.governance_members.get(i).unwrap() == voter {
-                is_member = true;
-                break;
-            }
-        }
-        if !is_member {
+        // Membership is fixed when the proposal is created; governance
+        // reconfiguration only affects proposals created afterward.
+        if !storage::is_upgrade_proposal_member(&env, proposal_id, &voter) {
             return Err(LumentixError::Unauthorized);
         }
-
-        let mut proposal = storage::get_upgrade_proposal(&env, proposal_id)?;
 
         // Check proposal is still in voting state
         if proposal.state != UpgradeState::Pending {
@@ -5127,8 +5128,8 @@ impl LumentixContract {
     }
 
     /// Execute an approved upgrade proposal.
-    /// After voting deadline passes with sufficient approval, any governance member can execute.
-    /// Computes required votes based on approval percentage and total voters.
+    /// After voting deadline passes with sufficient approval, a proposal
+    /// member can execute using the quorum captured when it was proposed.
     pub fn execute_upgrade(
         env: Env,
         executor: Address,
@@ -5136,21 +5137,10 @@ impl LumentixContract {
     ) -> Result<(), LumentixError> {
         executor.require_auth();
 
-        let config = storage::get_upgrade_governance_config(&env);
-
-        // Verify executor is a governance member
-        let mut is_member = false;
-        for i in 0..config.governance_members.len() {
-            if config.governance_members.get(i).unwrap() == executor {
-                is_member = true;
-                break;
-            }
-        }
-        if !is_member {
+        let proposal = storage::get_upgrade_proposal(&env, proposal_id)?;
+        if !storage::is_upgrade_proposal_member(&env, proposal_id, &executor) {
             return Err(LumentixError::Unauthorized);
         }
-
-        let proposal = storage::get_upgrade_proposal(&env, proposal_id)?;
 
         // Must be in pending state
         if proposal.state != UpgradeState::Pending {
@@ -5164,10 +5154,8 @@ impl LumentixContract {
         }
 
         // Calculate required votes
-        let required_yes = (proposal.total_voters as u64
-            * config.required_approval_percentage as u64
-            / 100) as u32;
-        if proposal.yes_votes < required_yes || required_yes == 0 {
+        let required_yes = proposal.required_yes_votes;
+        if proposal.yes_votes < required_yes {
             return Err(LumentixError::UpgradeInsufficientVotes);
         }
 

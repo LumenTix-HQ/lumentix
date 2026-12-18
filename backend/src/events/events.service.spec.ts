@@ -1,7 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { getQueueToken } from '@nestjs/bull';
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { FindOptionsWhere, Repository } from 'typeorm';
 import { EventsService } from './events.service';
 import { Event, EventStatus, EventCategory, EventAgeRestriction } from './entities/event.entity';
@@ -23,6 +28,7 @@ import { EventImage } from './entities/event-image.entity';
 import { EventSeries } from './entities/event-series.entity';
 import { SmartRefundService } from './smart-refund.service';
 import { CalendarService } from '../calendar/calendar.service';
+import { SchedulingService } from '../scheduling/scheduling.service';
 
 // Mock the entire RefundService module to avoid parsing broken dependencies
 jest.mock('../payments/refunds/refund.service', () => ({
@@ -99,6 +105,14 @@ const mockHistoryRepo = {
   save: jest.fn(),
   findOne: jest.fn(),
   createQueryBuilder: jest.fn(),
+};
+
+const mockSchedulingService = {
+  detect_schedule_conflict: jest.fn().mockResolvedValue({
+    hasConflict: false,
+    conflicts: [],
+  }),
+  suggest_alternative_slots: jest.fn().mockResolvedValue([]),
 };
 
 describe('EventsService', () => {
@@ -196,6 +210,7 @@ describe('EventsService', () => {
         },
         { provide: getQueueToken('events'), useValue: { add: jest.fn(), getJob: jest.fn() } },
         { provide: CalendarService, useValue: {} },
+        { provide: SchedulingService, useValue: mockSchedulingService },
       ],
     }).compile();
 
@@ -286,6 +301,10 @@ describe('EventsService', () => {
 
   describe('publishEvent', () => {
     it('publishes an event and provisions escrow credentials', async () => {
+      mockSchedulingService.detect_schedule_conflict.mockResolvedValueOnce({
+        hasConflict: false,
+        conflicts: [],
+      });
       const draftEvent = { ...mockEvent, status: EventStatus.DRAFT };
       const publishedEvent = {
         ...draftEvent,
@@ -303,9 +322,34 @@ describe('EventsService', () => {
 
       const result = await service.publishEvent('uuid-1', 'organizer-1');
 
+      expect(
+        mockSchedulingService.detect_schedule_conflict,
+      ).toHaveBeenCalledWith(
+        'Lagos',
+        draftEvent.startDate,
+        draftEvent.endDate,
+        'uuid-1',
+      );
       expect(escrowService.createEscrow).toHaveBeenCalledWith('uuid-1');
       expect(result.status).toBe(EventStatus.PUBLISHED);
       expect(result.escrowPublicKey).toBe('GESCROW123');
+    });
+
+    it('does not publish or create escrow when the venue slot conflicts', async () => {
+      const draftEvent = { ...mockEvent, status: EventStatus.DRAFT };
+      mockRepo.findOne.mockResolvedValueOnce(draftEvent);
+      mockSchedulingService.detect_schedule_conflict.mockResolvedValueOnce({
+        hasConflict: true,
+        conflicts: [{ title: 'Existing Event' }],
+      });
+      mockSchedulingService.suggest_alternative_slots.mockResolvedValueOnce([]);
+
+      await expect(
+        service.publishEvent('uuid-1', 'organizer-1'),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(escrowService.createEscrow).not.toHaveBeenCalled();
+      expect(mockRepo.save).not.toHaveBeenCalled();
     });
   });
 

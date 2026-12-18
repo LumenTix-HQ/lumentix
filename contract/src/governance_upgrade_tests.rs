@@ -175,6 +175,41 @@ fn execute_approved_upgrade_requires_approval_quorum() {
 }
 
 #[test]
+fn proposal_quorum_rounds_up_and_is_fixed_with_its_members() {
+    let env = Env::default();
+    let (admin, client) = setup(&env);
+    let (m1, m2, _m3) = with_members(&env, &client, &admin);
+
+    env.ledger().with_mut(|li| li.timestamp = 10_000);
+    let proposal_id = propose(&env, &client, &m1, 7);
+    assert_eq!(
+        client.get_upgrade_proposal(&proposal_id).required_yes_votes,
+        2
+    );
+
+    let replacement = Address::generate(&env);
+    let replacement_members = Vec::from_array(&env, [replacement.clone()]);
+    client.configure_upgrade_governance(
+        &admin,
+        &3_600u64,
+        &1u32,
+        &replacement_members,
+    );
+
+    let replacement_vote =
+        client.try_cast_governance_vote(&replacement, &proposal_id, &true);
+    assert_eq!(replacement_vote, Err(Ok(LumentixError::Unauthorized)));
+    client.cast_governance_vote(&m2, &proposal_id, &true);
+
+    env.ledger().with_mut(|li| li.timestamp = 10_000 + 3_600 + 1);
+    let insufficient = client.try_execute_approved_upgrade(&m1, &proposal_id);
+    assert_eq!(
+        insufficient,
+        Err(Ok(LumentixError::UpgradeInsufficientVotes))
+    );
+}
+
+#[test]
 fn execute_approved_upgrade_requires_membership() {
     let env = Env::default();
     let (admin, client) = setup(&env);
