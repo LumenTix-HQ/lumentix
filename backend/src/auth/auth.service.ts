@@ -27,9 +27,29 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { MailerService } from '../mailer/mailer.service';
 import { StellarService } from '../stellar/stellar.service';
 import { BruteForceService } from '../common/services/brute-force.service';
+import { MfaService } from './mfa/mfa.service';
+import { MfaMethod, UserMfaConfig } from '../users/entities/user.entity';
 
 const SALT = 10;
 const REFRESH_TTL_DAYS = 30;
+/** Lifetime of the challenge token returned by a login that still needs MFA. */
+export const MFA_CHALLENGE_TTL_SECONDS = 5 * 60;
+export const MFA_CHALLENGE_TYPE = 'mfa_challenge';
+
+export interface AuthTokens {
+  access_token: string;
+  refresh_token: string;
+}
+
+/** Returned instead of tokens when the account has MFA enabled. */
+export interface MfaChallenge {
+  mfa_required: true;
+  mfa_token: string;
+  mfa_method: MfaMethod;
+  expires_in: number;
+}
+
+export type LoginResult = AuthTokens | MfaChallenge;
 
 @Injectable()
 export class AuthService {
@@ -43,6 +63,7 @@ export class AuthService {
     private readonly auditService: AuditService,
     private readonly stellarService: StellarService,
     private readonly bruteForceService: BruteForceService,
+    private readonly mfaService: MfaService,
     @InjectRepository(PasswordResetToken)
     private readonly passwordResetTokenRepository: Repository<PasswordResetToken>,
     @InjectRepository(RefreshToken)
@@ -78,7 +99,12 @@ export class AuthService {
   async validateUser(
     email: string,
     password: string,
-  ): Promise<{ id: string; email: string; role: string } | null> {
+  ): Promise<{
+    id: string;
+    email: string;
+    role: string;
+    mfaConfig?: UserMfaConfig | null;
+  } | null> {
     const user = await this.usersService.findByEmail(email);
     if (!user || !user.passwordHash) return null;
 
@@ -92,27 +118,91 @@ export class AuthService {
       throw new UnauthorizedException('User account is deleted.');
     }
 
-    return { id: user.id, email: user.email, role: user.role };
+    return {
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      mfaConfig: user.mfaConfig,
+    };
   }
 
   async getProfile(userId: string) {
     return this.usersService.findById(userId);
   }
 
-  async login(
-    user: any,
-  ): Promise<{ access_token: string; refresh_token: string }> {
+  /**
+   * First-factor login. Accounts with MFA enabled get a short-lived
+   * `mfa_token` instead of tokens; exchange it with a code at
+   * POST /auth/mfa/verify-token (see `verifyMfaLogin`).
+   */
+  async login(user: any): Promise<LoginResult> {
     if (user.googleId) {
       return this.findOrCreateGoogleUser(user);
     }
-    const { access_token } = this.signToken(user.id, user.role);
-    const refresh_token = await this.issueRefreshToken(user.id);
-    return { access_token, refresh_token };
+    return this.completeFirstFactor(user);
   }
 
-  async refresh(
-    rawToken: string,
-  ): Promise<{ access_token: string; refresh_token: string }> {
+  /**
+   * Second step of an MFA login: exchange the challenge token and a valid
+   * TOTP / SMS / backup code for tokens. Wrong codes count towards a
+   * per-account lock (BruteForceService), so a challenge cannot be brute
+   * forced across many requests.
+   */
+  async verifyMfaLogin(
+    mfaToken: string,
+    code: string,
+    ip?: string,
+  ): Promise<AuthTokens> {
+    let payload: { sub?: string; typ?: string };
+    try {
+      payload = this.jwtService.verify(mfaToken, {
+        secret: this.mfaChallengeSecret(),
+      });
+    } catch {
+      throw new UnauthorizedException('Invalid or expired MFA challenge.');
+    }
+    if (payload?.typ !== MFA_CHALLENGE_TYPE || !payload.sub) {
+      throw new UnauthorizedException('Invalid or expired MFA challenge.');
+    }
+
+    const subject = AuthService.mfaSubject(payload.sub);
+    if (await this.bruteForceService.isLocked(subject)) {
+      throw new UnauthorizedException(
+        'Too many invalid MFA codes. Try again later.',
+      );
+    }
+
+    const user = await this.usersService.findById(payload.sub);
+    if (user.status === UserStatus.BLOCKED || (user as any).deletedAt) {
+      throw new UnauthorizedException('Account is not active.');
+    }
+
+    const valid = await this.mfaService.verifyMfaToken(user.id, code);
+    if (!valid) {
+      await this.bruteForceService.recordFailedAttempt(subject);
+      if (ip) await this.bruteForceService.recordFailedAttempt(ip);
+      throw new UnauthorizedException('Invalid MFA code.');
+    }
+
+    await this.bruteForceService.reset(subject);
+    return this.issueTokens(user.id, user.role, true);
+  }
+
+  /**
+   * Called right after a user turns MFA on. Revokes every refresh token
+   * issued before enrolment, so all remaining sessions of an MFA account
+   * were opened with the second factor, and returns an MFA-verified session.
+   */
+  async startMfaVerifiedSession(userId: string): Promise<AuthTokens> {
+    const user = await this.usersService.findById(userId);
+    await this.refreshTokenRepository.update(
+      { userId, revoked: false },
+      { revoked: true },
+    );
+    return this.issueTokens(user.id, user.role, true);
+  }
+
+  async refresh(rawToken: string): Promise<AuthTokens> {
     const record = await this.findValidRefreshToken(rawToken);
     record.revoked = true;
     await this.refreshTokenRepository.save(record);
@@ -124,9 +214,14 @@ export class AuthService {
     ) {
       throw new UnauthorizedException('Account is not active.');
     }
-    const { access_token } = this.signToken(record.userId, (user as any).role);
-    const refresh_token = await this.issueRefreshToken(record.userId);
-    return { access_token, refresh_token };
+    // Refresh tokens of an MFA account are only minted after the second
+    // factor (verifyMfaLogin / startMfaVerifiedSession), so the refreshed
+    // access token keeps the `mfa` claim.
+    return this.issueTokens(
+      record.userId,
+      (user as any).role,
+      MfaService.isEnabled((user as any).mfaConfig),
+    );
   }
 
   async logout(userId: string, rawToken: string): Promise<{ message: string }> {
@@ -239,7 +334,7 @@ export class AuthService {
     googleId: string;
     email: string;
     displayName?: string;
-  }): Promise<{ access_token: string; refresh_token: string }> {
+  }): Promise<LoginResult> {
     let user = await this.usersService.findByGoogleId(googleUser.googleId);
     if (!user) {
       user = await this.usersService.findByEmail(googleUser.email);
@@ -253,12 +348,7 @@ export class AuthService {
         });
       }
     }
-    const { access_token } = this.signToken(
-      (user as any).id,
-      (user as any).role,
-    );
-    const refresh_token = await this.issueRefreshToken((user as any).id);
-    return { access_token, refresh_token };
+    return this.completeFirstFactor(user as any);
   }
 
   // ─── Wallet Challenge ──────────────────────────────────────────────────────
@@ -375,7 +465,7 @@ export class AuthService {
     nonce: string,
     signature: string,
     ip?: string,
-  ): Promise<{ access_token: string; refresh_token: string }> {
+  ): Promise<LoginResult> {
     const challenge = await this.walletChallengeRepository.findOne({
       where: { nonce, used: false },
     });
@@ -409,13 +499,8 @@ export class AuthService {
       user = await this.usersService.createWalletUser(publicKey);
     }
 
-    const { access_token } = this.signToken(
-      (user as any).id,
-      (user as any).role,
-    );
-    const refresh_token = await this.issueRefreshToken((user as any).id);
     if (ip) await this.bruteForceService.reset(ip);
-    return { access_token, refresh_token };
+    return this.completeFirstFactor(user as any);
   }
 
   // ─── Password reset token cleanup ──────────────────────────────────────────
@@ -516,8 +601,75 @@ export class AuthService {
 
   // ─── Private helpers ────────────────────────────────────────────────────────
 
-  private signToken(userId: string, role: string): { access_token: string } {
-    return { access_token: this.jwtService.sign({ sub: userId, role }) };
+  /** Brute-force subject for wrong MFA codes on one account. */
+  static mfaSubject(userId: string): string {
+    return `mfa:${userId}`;
+  }
+
+  /**
+   * Issue tokens, or an MFA challenge when the account has MFA enabled.
+   * Every first-factor path (password, Google, wallet) goes through here.
+   */
+  private async completeFirstFactor(user: {
+    id: string;
+    role: string;
+    mfaConfig?: UserMfaConfig | null;
+  }): Promise<LoginResult> {
+    if (MfaService.isEnabled(user.mfaConfig)) {
+      return this.issueMfaChallenge(user.id, user.mfaConfig!.method!);
+    }
+    return this.issueTokens(user.id, user.role);
+  }
+
+  private async issueMfaChallenge(
+    userId: string,
+    method: MfaMethod,
+  ): Promise<MfaChallenge> {
+    // Signed with a secret derived from JWT_SECRET, so JwtStrategy can never
+    // accept a challenge token as an access token.
+    const mfa_token = this.jwtService.sign(
+      { sub: userId, typ: MFA_CHALLENGE_TYPE },
+      {
+        secret: this.mfaChallengeSecret(),
+        expiresIn: MFA_CHALLENGE_TTL_SECONDS,
+      },
+    );
+    if (method === 'sms') {
+      await this.mfaService.sendLoginSmsCode(userId);
+    }
+    return {
+      mfa_required: true,
+      mfa_token,
+      mfa_method: method,
+      expires_in: MFA_CHALLENGE_TTL_SECONDS,
+    };
+  }
+
+  private mfaChallengeSecret(): string {
+    const secret = this.configService.get<string>('JWT_SECRET');
+    if (!secret) throw new Error('JWT_SECRET is not configured');
+    return `${secret}:${MFA_CHALLENGE_TYPE}`;
+  }
+
+  private async issueTokens(
+    userId: string,
+    role: string,
+    mfaVerified = false,
+  ): Promise<AuthTokens> {
+    const { access_token } = this.signToken(userId, role, mfaVerified);
+    const refresh_token = await this.issueRefreshToken(userId);
+    return { access_token, refresh_token };
+  }
+
+  private signToken(
+    userId: string,
+    role: string,
+    mfaVerified = false,
+  ): { access_token: string } {
+    const payload = mfaVerified
+      ? { sub: userId, role, mfa: true }
+      : { sub: userId, role };
+    return { access_token: this.jwtService.sign(payload) };
   }
 
   private async issueRefreshToken(userId: string): Promise<string> {
