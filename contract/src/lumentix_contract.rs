@@ -93,6 +93,10 @@ const MAX_WALLET_SESSION_TTL: u64 = 30 * 24 * 60 * 60;
 /// Cap on entries per offline proof-cache or scan-sync call, to keep a single
 /// invocation inside the ledger's resource budget.
 const MAX_OFFLINE_BATCH_SIZE: u32 = 100;
+/// Most regions one geo-fence may list. ISO 3166-1 alpha-2 has 249 codes,
+/// so this fits any real allowlist or blocklist while bounding the scan
+/// done on every purchase and transfer.
+pub const MAX_GEO_FENCE_REGIONS: u32 = 250;
 /// Longest window a cached validation proof may remain honourable: 7 days.
 const MAX_PROOF_VALIDITY_SECONDS: u64 = 7 * 24 * 60 * 60;
 
@@ -1091,6 +1095,9 @@ impl LumentixContract {
 
         let mut ticket = storage::get_ticket(&env, ticket_id)?;
         Self::validate_ticket_transfer(&env, &ticket, &from, true)?;
+        // A transfer must not route a geo-fenced ticket to a recipient the
+        // fence would have refused at purchase (Issue #1842).
+        Self::check_purchase_geo(&env, &to, ticket.event_id)?;
         Self::persist_ticket_transfer(&env, ticket_id, &mut ticket, from, to);
         Ok(())
     }
@@ -2902,7 +2909,7 @@ impl LumentixContract {
 
         let mut seen: Vec<u64> = Vec::new(env);
         let mut tickets: Vec<Ticket> = Vec::new(env);
-        for ticket_id in ticket_ids.iter() {
+        for (ticket_id, recipient) in ticket_ids.iter().zip(recipients.iter()) {
             if seen.contains(&ticket_id) {
                 return Err(LumentixError::InvalidAmount);
             }
@@ -2910,6 +2917,8 @@ impl LumentixContract {
 
             let ticket = storage::get_ticket(env, ticket_id)?;
             Self::validate_ticket_transfer(env, &ticket, from, true)?;
+            // Same geo-fence gate as a single transfer (Issue #1842).
+            Self::check_purchase_geo(env, &recipient, ticket.event_id)?;
             tickets.push_back(ticket);
         }
 
@@ -8132,6 +8141,12 @@ impl LumentixContract {
 
     // ═══════════════════════════════════════════════════════════════════════
     // GEOGRAPHIC PURCHASE RESTRICTIONS (Issue #1448)
+    //
+    // The fence applies to every way a ticket reaches a new holder: direct
+    // and batch purchases, and holder-initiated transfers (single and batch).
+    // A transfer recipient must have attested their region with
+    // `enforce_geo_restriction` first, exactly like a buyer. The organizer /
+    // admin `bypass_transfer_lock` override is deliberately not fenced.
     // ═══════════════════════════════════════════════════════════════════════
 
     /// Set (or replace) the geo-fence rules for an event. Organizer only.
@@ -8156,13 +8171,20 @@ impl LumentixContract {
         if rules.enabled && rules.regions.is_empty() {
             return Err(LumentixError::InvalidGeoFenceRules);
         }
+        // Bound the list: every purchase and transfer scans it.
+        if rules.regions.len() > MAX_GEO_FENCE_REGIONS {
+            return Err(LumentixError::InvalidGeoFenceRules);
+        }
 
         // Normalize first so "us" is accepted wherever "US" is, then validate.
+        // Duplicates (including "us" next to "US") are stored once.
         let mut normalized_regions = Vec::new(&env);
         for region in rules.regions.iter() {
             let normalized = validation::normalize_country_code(&env, &region);
             validation::validate_country_code(&normalized)?;
-            normalized_regions.push_back(normalized);
+            if !normalized_regions.contains(&normalized) {
+                normalized_regions.push_back(normalized);
+            }
         }
 
         let normalized = GeoFenceRules {
