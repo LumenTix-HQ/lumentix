@@ -133,8 +133,11 @@ export class EventsService {
         endDate,
         { excludeEventId, limit: 3 },
       );
-    } catch {
-      // Suggestion failure should not mask the conflict error
+    } catch (error) {
+      this.logger.error(
+        `Failed to suggest alternative slots for venue "${venue}"`,
+        error instanceof Error ? error.stack : String(error),
+      );
     }
 
     const names = report.conflicts.map((c) => `"${c.title}"`).join(', ');
@@ -294,6 +297,14 @@ export class EventsService {
       throw new ForbiddenException('You are not the organiser of this event.');
     }
     this.eventStateService.validateTransition(event.status, EventStatus.PUBLISHED);
+    if (event.location) {
+      await this.assertNoScheduleConflict(
+        event.location,
+        event.startDate,
+        event.endDate,
+        id,
+      );
+    }
     // Escrow first: if it fails the event stays DRAFT. Keep the key on the
     // entity so the save below does not overwrite it with null.
     if (!event.escrowPublicKey) {

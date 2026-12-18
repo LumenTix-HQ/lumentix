@@ -1622,6 +1622,36 @@ pub fn set_upgrade_proposal_hash(env: &Env, wasm_hash: &BytesN<32>, proposal_id:
         .extend_ttl(&key, PERSISTENT_LIFETIME, PERSISTENT_LIFETIME);
 }
 
+pub fn set_upgrade_proposal_members(env: &Env, proposal_id: u64, members: &Vec<Address>) {
+    let key = ("UPROP_MEMBERS", proposal_id);
+    env.storage().persistent().set(&key, members);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, PERSISTENT_LIFETIME, PERSISTENT_LIFETIME);
+}
+
+pub fn is_upgrade_proposal_member(env: &Env, proposal_id: u64, member: &Address) -> bool {
+    let key = ("UPROP_MEMBERS", proposal_id);
+    if !env.storage().persistent().has(&key) {
+        return false;
+    }
+    let members: Vec<Address> = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap();
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, PERSISTENT_LIFETIME, PERSISTENT_LIFETIME);
+
+    for i in 0..members.len() {
+        if members.get(i).unwrap() == member.clone() {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn set_upgrade_governance_config(env: &Env, config: &UpgradeGovernanceConfig) {
     env.storage()
         .instance()
