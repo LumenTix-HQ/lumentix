@@ -17,6 +17,10 @@ export const envValidationSchema = Joi.object({
   JWT_SECRET: Joi.string().min(32).required(),
   JWT_EXPIRES_IN: Joi.string().default('1h'),
 
+  // MFA: organizers must sign in with a second factor to use organizer-only
+  // event routes. Unset = on, except NODE_ENV=test (see OrganizerMfaGuard).
+  MFA_REQUIRED_FOR_ORGANIZERS: Joi.boolean().optional(),
+
   // Stellar
   STELLAR_NETWORK: Joi.string().valid('testnet', 'mainnet').required(),
   HORIZON_URL: Joi.string().uri().required(),

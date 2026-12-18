@@ -671,4 +671,10 @@ pub enum LumentixError {
     // ═══════════════════════════════════════════════════════════════════════
     /// This pass package has already been redeemed for the requested event
     PassPackageEventAlreadyRedeemed = 306,
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // Batch ticket transfer errors (Issue #1819)
+    // ═══════════════════════════════════════════════════════════════════════
+    /// A batch transfer holds more tickets than `MAX_BATCH_TRANSFER_SIZE`
+    BatchTransferLimitExceeded = 307,
 }

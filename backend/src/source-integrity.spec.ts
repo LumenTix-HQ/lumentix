@@ -23,8 +23,6 @@ const RESOLVE_SUFFIXES = ['', '.ts', '.js', '.json', '/index.ts', '/index.js'];
  * last test fails once an entry becomes reachable, so remove it then.
  */
 const UNREGISTERED_MODULE_ALLOWLIST: Record<string, string> = {
-  'src/auth/mfa/mfa.module.ts':
-    'MFA endpoints exist but login does not enforce MFA yet; wiring needs a product decision',
   'src/common/upload/upload.module.ts': 'helper module with no consumer yet',
 };
 

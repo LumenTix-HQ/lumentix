@@ -19,6 +19,7 @@ import { Cache } from 'cache-manager';
 import { StellarService } from '../stellar/stellar.service';
 import { BruteForceService } from '../common/services/brute-force.service';
 import * as bcrypt from 'bcryptjs';
+import { MfaService } from './mfa/mfa.service';
 
 const mockCompare = (result: boolean) =>
   jest
@@ -42,8 +43,14 @@ describe('AuthService', () => {
   let cacheManager: Cache;
   let stellarService: StellarService;
   let bruteForceService: any;
+  let mfaService: any;
 
   beforeEach(async () => {
+    mfaService = {
+      verifyMfaToken: jest.fn(),
+      sendLoginSmsCode: jest.fn(),
+    };
+
     passwordResetTokenRepository = {
       update: jest.fn(),
       create: jest.fn(),
@@ -91,6 +98,7 @@ describe('AuthService', () => {
           provide: JwtService,
           useValue: {
             sign: jest.fn(),
+            verify: jest.fn(),
           },
         },
         {
@@ -139,6 +147,7 @@ describe('AuthService', () => {
           provide: BruteForceService,
           useValue: bruteForceService,
         },
+        { provide: MfaService, useValue: mfaService },
       ],
     }).compile();
 
@@ -285,6 +294,188 @@ describe('AuthService', () => {
         sub: 'user-1',
         role: 'user',
       });
+    });
+  });
+
+  describe('MFA login challenge', () => {
+    const mfaUser = {
+      id: 'org-1',
+      role: 'ORGANIZER',
+      email: 'org@example.com',
+      mfaConfig: { enabled: true, method: 'totp' as const },
+    };
+
+    beforeEach(() => {
+      refreshTokenRepository.create.mockReturnValue({ id: 'rt-1' });
+      refreshTokenRepository.save.mockResolvedValue({ id: 'rt-1' });
+    });
+
+    it('returns a challenge instead of tokens when MFA is enabled', async () => {
+      jwtService.sign.mockReturnValue('challenge-token');
+
+      const result = await authService.login(mfaUser);
+
+      expect(result).toEqual({
+        mfa_required: true,
+        mfa_token: 'challenge-token',
+        mfa_method: 'totp',
+        expires_in: 300,
+      });
+      expect(result).not.toHaveProperty('access_token');
+      expect(refreshTokenRepository.save).not.toHaveBeenCalled();
+      // The challenge is signed with its own secret and carries a type, so
+      // it can never pass as an access token.
+      expect(jwtService.sign).toHaveBeenCalledWith(
+        { sub: 'org-1', typ: 'mfa_challenge' },
+        expect.objectContaining({
+          secret: expect.stringContaining(':mfa_challenge'),
+          expiresIn: 300,
+        }),
+      );
+    });
+
+    it('texts a login code when the second factor is SMS', async () => {
+      jwtService.sign.mockReturnValue('challenge-token');
+
+      await authService.login({
+        ...mfaUser,
+        mfaConfig: { enabled: true, method: 'sms' },
+      });
+
+      expect(mfaService.sendLoginSmsCode).toHaveBeenCalledWith('org-1');
+    });
+
+    it('issues tokens when MFA is not enabled', async () => {
+      jwtService.sign.mockReturnValue('token');
+
+      const result = await authService.login({
+        ...mfaUser,
+        mfaConfig: { enabled: false, method: null },
+      });
+
+      expect(result).toHaveProperty('access_token', 'token');
+      expect(jwtService.sign).toHaveBeenCalledWith({
+        sub: 'org-1',
+        role: 'ORGANIZER',
+      });
+    });
+
+    it('exchanges a valid challenge and code for MFA-verified tokens', async () => {
+      jwtService.verify.mockReturnValue({ sub: 'org-1', typ: 'mfa_challenge' });
+      jwtService.sign.mockReturnValue('access');
+      bruteForceService.isLocked.mockResolvedValue(false);
+      usersService.findById.mockResolvedValue({
+        id: 'org-1',
+        role: 'ORGANIZER',
+        status: 'active',
+      });
+      mfaService.verifyMfaToken.mockResolvedValue(true);
+
+      const result = await authService.verifyMfaLogin('challenge', '123456');
+
+      expect(mfaService.verifyMfaToken).toHaveBeenCalledWith('org-1', '123456');
+      expect(jwtService.sign).toHaveBeenCalledWith({
+        sub: 'org-1',
+        role: 'ORGANIZER',
+        mfa: true,
+      });
+      expect(result).toEqual({
+        access_token: 'access',
+        refresh_token: expect.any(String),
+      });
+      expect(bruteForceService.reset).toHaveBeenCalledWith('mfa:org-1');
+    });
+
+    it('rejects a wrong code and counts the failure', async () => {
+      jwtService.verify.mockReturnValue({ sub: 'org-1', typ: 'mfa_challenge' });
+      bruteForceService.isLocked.mockResolvedValue(false);
+      usersService.findById.mockResolvedValue({
+        id: 'org-1',
+        role: 'ORGANIZER',
+        status: 'active',
+      });
+      mfaService.verifyMfaToken.mockResolvedValue(false);
+
+      await expect(
+        authService.verifyMfaLogin('challenge', '000000', '1.2.3.4'),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(bruteForceService.recordFailedAttempt).toHaveBeenCalledWith(
+        'mfa:org-1',
+      );
+      expect(bruteForceService.recordFailedAttempt).toHaveBeenCalledWith(
+        '1.2.3.4',
+      );
+      expect(refreshTokenRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects while the account is locked for MFA attempts', async () => {
+      jwtService.verify.mockReturnValue({ sub: 'org-1', typ: 'mfa_challenge' });
+      bruteForceService.isLocked.mockResolvedValue(true);
+
+      await expect(
+        authService.verifyMfaLogin('challenge', '123456'),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(mfaService.verifyMfaToken).not.toHaveBeenCalled();
+    });
+
+    it('rejects an expired or forged challenge', async () => {
+      jwtService.verify.mockImplementation(() => {
+        throw new Error('jwt expired');
+      });
+
+      await expect(authService.verifyMfaLogin('bad', '123456')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(mfaService.verifyMfaToken).not.toHaveBeenCalled();
+    });
+
+    it('rejects a token that is not an MFA challenge', async () => {
+      jwtService.verify.mockReturnValue({ sub: 'org-1', role: 'ORGANIZER' });
+
+      await expect(
+        authService.verifyMfaLogin('access-token', '123456'),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('keeps the mfa claim on refresh for MFA accounts', async () => {
+      refreshTokenRepository.findOne.mockResolvedValue({
+        id: 'rt-0',
+        tokenHash: 'hash',
+        userId: 'org-1',
+        expiresAt: new Date(Date.now() + 60_000),
+        revoked: false,
+      });
+      mockCompare(true);
+      usersService.findById.mockResolvedValue({
+        id: 'org-1',
+        role: 'ORGANIZER',
+        mfaConfig: { enabled: true, method: 'totp' },
+      });
+      jwtService.sign.mockReturnValue('new');
+
+      await authService.refresh('rt-0:secret');
+
+      expect(jwtService.sign).toHaveBeenCalledWith({
+        sub: 'org-1',
+        role: 'ORGANIZER',
+        mfa: true,
+      });
+    });
+
+    it('revokes older sessions when MFA is turned on', async () => {
+      usersService.findById.mockResolvedValue({
+        id: 'org-1',
+        role: 'ORGANIZER',
+      });
+      jwtService.sign.mockReturnValue('access');
+
+      const result = await authService.startMfaVerifiedSession('org-1');
+
+      expect(refreshTokenRepository.update).toHaveBeenCalledWith(
+        { userId: 'org-1', revoked: false },
+        { revoked: true },
+      );
+      expect(result).toHaveProperty('access_token', 'access');
     });
   });
 

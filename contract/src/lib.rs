@@ -304,12 +304,18 @@ mod age_verification_tests;
 #[cfg(test)]
 mod referral_offline_tests;
 
+#[cfg(test)]
+mod promo_code_tests;
+
+#[cfg(test)]
+mod batch_transfer_tests;
+
 pub use contract::TicketContract;
 pub use error::LumentixError;
 pub use events::{
     AnonymousSurveySubmitted, SurveyResultsCompiled,
     ScheduleVoteCast, ScheduleVoteFinalized, ScheduleVoteInitialized,
-    PromoCodeApplied, PromoCodeCreated,
+    PromoCodeApplied, PromoCodeCreated, PromoCodeDeactivated,
     AttendanceMemorabiliaMinted, AttendanceVerificationFailed, AttendanceVerified,
     BlockchainIdentityVerified,
     BridgeTransactionValidated, CarbonFootprintCalculated, CarbonOffsetPurchased,

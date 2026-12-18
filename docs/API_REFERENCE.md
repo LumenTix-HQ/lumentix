@@ -11,11 +11,14 @@ instead of duplicating them.
 - [Architecture overview](#architecture-overview)
 - [REST API](#rest-api)
   - [Authentication](#authentication)
+  - [Multi-factor authentication (MFA)](#multi-factor-authentication-mfa)
   - [Endpoint groups](#endpoint-groups)
   - [Error format](#error-format)
   - [Rate limiting](#rate-limiting)
 - [Smart contract interface](#smart-contract-interface)
   - [Core lifecycle functions](#core-lifecycle-functions)
+  - [Group bookings: batch ticket transfer](#group-bookings-batch-ticket-transfer)
+  - [Promo codes with usage limits](#promo-codes-with-usage-limits)
   - [Errors](#errors)
   - [Events](#events)
 - [Integration guidelines](#integration-guidelines)
@@ -70,8 +73,8 @@ Two authentication schemes are supported:
 
 ```
 POST /auth/register          { email, password, name }        → 201 user created
-POST /auth/login             { email, password }               → { accessToken, refreshToken }
-POST /auth/refresh           { refreshToken }                   → { accessToken, refreshToken }
+POST /auth/login             { email, password }               → { access_token, refresh_token }, or an MFA challenge (below)
+POST /auth/refresh           { refreshToken }                   → { access_token, refresh_token }
 GET  /auth/me                Authorization: Bearer <token>      → current user
 POST /auth/logout            Authorization: Bearer <token>       → 200
 POST /auth/verify-email      { token }                          → 200
@@ -95,6 +98,56 @@ public key, sign it locally with your wallet (Freighter, Albedo, etc.),
 then POST the signature back to receive a session JWT — the backend never
 sees your secret key.
 
+### Multi-factor authentication (MFA)
+
+Organizers and admins can protect their accounts with a second factor: a
+TOTP authenticator app or an SMS code. When MFA is on, every first-factor
+login (password, wallet signature or Google) stops halfway and returns a
+challenge instead of tokens:
+
+```
+POST /auth/login  { email, password }
+→ 200 { mfa_required: true, mfa_token: "<5-minute challenge>", mfa_method: "totp" | "sms", expires_in: 300 }
+```
+
+Finish the login by exchanging the challenge and a code (a TOTP code, the
+texted SMS code, or one of the backup codes):
+
+```
+POST /auth/mfa/verify-token  { mfaToken, code }  → { access_token, refresh_token }
+```
+
+The resulting access token carries an `mfa: true` claim. The challenge token
+can't be used as an access token. Wrong codes count toward a per-account and
+per-IP lockout, and the endpoint is rate-limited to 10 requests a minute.
+
+**Organizer enforcement.** Organizer-only event-management routes (the
+`/events` controller) reject organizers whose session wasn't MFA-verified
+with `403 { error: "MFA_REQUIRED" }`. Send the organizer through MFA setup
+when you see that error. Admins and attendee or public routes are not
+affected. The check is on by default and turned off with
+`MFA_REQUIRED_FOR_ORGANIZERS=false` (it is also off when `NODE_ENV=test`).
+
+All routes below need a bearer token except `verify-token`:
+
+| Endpoint | Body | Returns |
+|---|---|---|
+| `POST /auth/mfa/enable-totp/init` | — | `{ secret, qrCode, manualEntryKey }`, shown only this once |
+| `POST /auth/mfa/enable-totp/verify` | `{ code }` | `{ method, backupCodes, access_token, refresh_token }`: MFA is on and older sessions are revoked |
+| `POST /auth/mfa/enable-sms` | `{ phoneNumber }` | `{ verificationCodeSent, expiresInSeconds }` |
+| `POST /auth/mfa/enable-sms/verify` | `{ code }` | Same as `enable-totp/verify` |
+| `POST /auth/mfa/verify-token` | `{ mfaToken, code }` | `{ access_token, refresh_token }` |
+| `GET /auth/mfa/status` | — | `{ enabled, method, verifiedAt, backupCodesRemaining, setupPending }`, never secrets |
+| `POST /auth/mfa/regenerate-backup-codes` | `{ code }` | `{ backupCodes }` |
+| `POST /auth/mfa/disable` | `{ code }` | `{ message }`; needs a valid current code |
+
+The enable routes are limited to organizers and admins. Backup codes (10)
+are shown once, are single-use, and are stored hashed. TOTP secrets and phone
+numbers are encrypted at rest, and each TOTP code works only once. SMS
+delivery needs a provider bound to the `MFA_SMS_SENDER` provider token;
+without one, SMS codes are not delivered, so use TOTP. Enabling, disabling
+and regenerating backup codes are written to the audit log.
+
 ### Endpoint groups
 
 Full CRUD/detail schemas live in Swagger (`/api`); this table is the map of
@@ -103,6 +156,7 @@ what each router covers so you know where to look.
 | Prefix | Module | Covers |
 |---|---|---|
 | `/auth` | `auth` | Registration, login, JWT refresh, wallet challenge auth, OAuth |
+| `/auth/mfa` | `auth/mfa` | TOTP/SMS second factor: setup, login verification, backup codes, disable |
 | `/users` | `users` | Profile CRUD, preferences |
 | `/events` | `events` | Event CRUD, publish/cancel/complete lifecycle, images, series, emergency/weather alerts, stats |
 | `/events/:eventId/tickets` | `events` | Tickets for a given event + sales summary |
@@ -223,7 +277,7 @@ For the exhaustive, code-sample-driven walkthrough see
 | `create_event(...)`, `update_event`, `update_event_status`, `cancel_event`, `complete_event` | Event lifecycle |
 | `purchase_ticket`, `batch_purchase_tickets`, `mint_batch_tickets` | Ticket issuance |
 | `use_ticket`, `batch_use_tickets`, `revoke_ticket` | Check-in / gate control |
-| `transfer_ticket`, `batch_transfer_tickets` | Peer-to-peer ticket transfer |
+| `transfer_ticket`, `batch_transfer_tickets`, `batch_transfer_to_recipients` | Peer-to-peer ticket transfer, single or batched (see [below](#group-bookings-batch-ticket-transfer)) |
 | `refund_ticket` | Refunds for cancelled events |
 | `release_escrow`, `get_escrow_balance` | Organizer payout |
 | `submit_event_review`, `validate_reviewer_attendance`, `calculate_reputation_score` | Attendance-gated reviews & organizer reputation |
@@ -233,12 +287,89 @@ For the exhaustive, code-sample-driven walkthrough see
 | `create_pass_package`, `deduct_pass_allowance`, `check_pass_balance` | Cross-event pass packages (e.g. any 3 of 10 events) |
 | `submit_anonymous_survey`, `verify_attendance_proof`, `compile_survey_results` | Attendance-gated anonymous feedback surveys |
 | `initialize_schedule_vote`, `cast_schedule_vote`, `tally_vote_results` | Ticket-holder voting on schedule slots |
-| `create_promo_code`, `apply_promo_code_discount`, `validate_promo_code_limits` | Promo codes with global/per-user limits |
+| `create_promo_code`, `apply_promo_code_discount`, `validate_promo_code_limits`, `deactivate_promo_code`, `get_promo_code`, `get_promo_code_user_usage` | Promo codes with expiry, global and per-user limits (see [below](#promo-codes-with-usage-limits)) |
 
 Every mutating call that requires authorization calls
 `<address>.require_auth()` before touching storage — always simulate first
 (`try_<fn>` in the generated client) to catch `LumentixError`s without
 spending network fees.
+
+### Group bookings: batch ticket transfer
+
+One wallet can move several tickets in a single transaction, which costs
+less than one `transfer_ticket` call per ticket and is all-or-nothing.
+
+| Function | Signature | Use it for |
+|---|---|---|
+| `batch_transfer_tickets` | `(ticket_ids: Vec<u64>, to: Address, from: Address)` | Every ticket goes to the same recipient |
+| `batch_transfer_to_recipients` | `(ticket_ids: Vec<u64>, recipients: Vec<Address>, from: Address)` | `recipients[i]` gets `ticket_ids[i]` (one ticket per guest) |
+
+Both call `from.require_auth()` once for the whole batch. Before writing
+anything, an internal `validate_batch_recipients` check rejects the batch if:
+
+- `ticket_ids` is empty, contains the same ID twice, or its length differs
+  from `recipients` → `InvalidAmount`
+- it holds more than `MAX_BATCH_TRANSFER_SIZE` (20) tickets →
+  `BatchTransferLimitExceeded`
+- any recipient is `from` → `InvalidAddress`
+- any single ticket fails the checks `transfer_ticket` applies (wrong owner,
+  already used, revoked, event status, transfer blackout) → that ticket's error
+
+If one ticket fails, no ticket moves. On success each ticket is recorded
+exactly as a single transfer would record it, and one summary event is
+published: `BatchTicketsTransferred` (topic `batchtrn`, data
+`(from, to, ticket_ids)`) or `BatchTicketsDistributed` (topic `batchdst`,
+data `(from, ticket_ids, recipients)`).
+
+```rust
+// Group organizer bought 3 tickets and hands one to each guest.
+let tickets = vec![&env, t1, t2, t3];
+let guests = vec![&env, alice.clone(), bob.clone(), carol.clone()];
+client.batch_transfer_to_recipients(&tickets, &guests, &organizer_wallet);
+
+// Or move all of them to one co-host.
+client.batch_transfer_tickets(&tickets, &co_host, &organizer_wallet);
+```
+
+### Promo codes with usage limits
+
+Promo codes are scoped to one event and keyed by `(event_id, code)`.
+
+| Function | Who signs | Description |
+|---|---|---|
+| `create_promo_code(organizer, event_id, code, discount_bps, expires_at, max_global_uses, max_uses_per_user)` | Event organizer | Creates an active code. `discount_bps` is 1–10,000 (100 bps = 1%). `expires_at` is a ledger timestamp in seconds and must be in the future. `0` for either limit means unlimited. |
+| `validate_promo_code_limits(event_id, code, user)` | Nobody (read-only) | `Ok(())` if `user` could redeem the code right now, otherwise the error below. Use it to show "code applied" in checkout before payment. |
+| `apply_promo_code_discount(event_id, code, user, amount) -> i128` | `user` | Validates, records one use for the code and one for `user`, and returns the discounted amount. The discount is rounded down, so rounding never lowers the price. |
+| `deactivate_promo_code(organizer, event_id, code)` | Event organizer | Turns the code off. Existing redemptions are unaffected. |
+| `get_promo_code(event_id, code)` / `get_promo_code_user_usage(event_id, code, user)` | Nobody (read-only) | Current `PromoCode` record (including `total_uses`) / how many times `user` has used it |
+
+A code is redeemable only while all of these hold; the checks run in this order:
+
+| Check | Error |
+|---|---|
+| The code exists for this event | `PromoCodeNotFound` |
+| It is active | `PromoCodeInactive` |
+| `now <= expires_at` (the expiry second itself still works) | `PromoCodeExpired` |
+| `max_global_uses == 0` or `total_uses < max_global_uses` | `PromoCodeGlobalLimitReached` |
+| `max_uses_per_user == 0` or the user's uses `< max_uses_per_user` | `PromoCodeUserLimitReached` |
+
+Creation errors: `Unauthorized` (caller isn't the event organizer),
+`InvalidPromoDiscount`, `InvalidTimeRange` (expiry not in the future),
+`PromoCodeAlreadyExists`. Events: `PromoCodeCreated` (`promocrea`),
+`PromoCodeApplied` (`promoappl`, includes original and discounted amounts),
+`PromoCodeDeactivated` (`promodeac`).
+
+```rust
+// 20% off, valid for 7 days, 100 redemptions in total, 2 per buyer.
+let code = String::from_str(&env, "EARLYBIRD");
+let expires_at = env.ledger().timestamp() + 7 * 24 * 60 * 60;
+client.create_promo_code(&organizer, &event_id, &code, &2_000u32, &expires_at, &100u32, &2u32);
+
+// At checkout: check first, then redeem when paying.
+client.validate_promo_code_limits(&event_id, &code, &buyer);
+let price = client.apply_promo_code_discount(&event_id, &code, &buyer, &10_000_000i128);
+assert_eq!(price, 8_000_000);
+```
 
 ### Errors
 
@@ -286,6 +417,16 @@ Events emitted by the pass package, survey and schedule voting functions:
 | `ScheduleVoteInitialized` | `initialize_schedule_vote` |
 | `ScheduleVoteCast` | `cast_schedule_vote` |
 | `ScheduleVoteFinalized` | `tally_vote_results` |
+
+Events emitted by batch transfer and promo codes:
+
+| Event | Topic | Emitted by |
+|---|---|---|
+| `BatchTicketsTransferred` | `batchtrn` | `batch_transfer_tickets` |
+| `BatchTicketsDistributed` | `batchdst` | `batch_transfer_to_recipients` |
+| `PromoCodeCreated` | `promocrea` | `create_promo_code` |
+| `PromoCodeApplied` | `promoappl` | `apply_promo_code_discount` |
+| `PromoCodeDeactivated` | `promodeac` | `deactivate_promo_code` |
 
 ---
 
@@ -515,5 +656,34 @@ async function verifyCheckoutTos(eventId: string, agreedVersion: number) {
 }
 ```
 
-All three sandboxes assume a locally running backend (`backend/README.md`) and/or
+### Sandbox 4 — Organizer login with MFA
+
+```typescript
+// organizer-mfa-login.ts
+import axios from 'axios';
+import * as readline from 'node:readline/promises';
+
+const API_BASE = process.env.API_BASE_URL || 'http://localhost:3000';
+
+async function organizerLogin(email: string, password: string) {
+  const { data } = await axios.post(`${API_BASE}/auth/login`, { email, password });
+  if (!data.mfa_required) return data; // { access_token, refresh_token }
+
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const code = await rl.question(`Enter your ${data.mfa_method.toUpperCase()} code: `);
+  rl.close();
+
+  const { data: tokens } = await axios.post(`${API_BASE}/auth/mfa/verify-token`, {
+    mfaToken: data.mfa_token,
+    code,
+  });
+  return tokens; // access token now carries mfa: true
+}
+
+organizerLogin(process.env.EMAIL!, process.env.PASSWORD!).then((t) =>
+  console.log('Signed in:', Object.keys(t)),
+);
+```
+
+All four sandboxes assume a locally running backend (`backend/README.md`) and/or
 a deployed testnet contract (`contract/SETUP.md`).

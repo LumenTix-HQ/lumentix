@@ -21,7 +21,7 @@ use crate::events::{
     MerchandisePurchased, NftMinted, NftTraded,
     OraclePriceUpdated,
     PlatformFeeRecipientUpdated, PlatformFeeUpdated, PlatformFeesWithdrawn, PriceCeilingSet,
-    PromoCodeApplied, PromoCodeCreated,
+    PromoCodeApplied, PromoCodeCreated, PromoCodeDeactivated,
     ProtocolFeeQueried,
     ReferralLinkGenerated, ReferralPurchaseProcessed, ReferralRewardsCredited, ReputationUpdated,
     ResaleComplianceEnforced, ResalePriceVerified, ReviewSubmitted, SeatHoldReleased, SeatSelected,
@@ -82,6 +82,11 @@ const ONE_DAY_SECONDS: u64 = 24 * 60 * 60;
 const SEVEN_DAYS_SECONDS: u64 = 7 * 24 * 60 * 60;
 const THIRTY_DAYS_SECONDS: u64 = 30 * 24 * 60 * 60;
 const MAX_BATCH_MINT_SIZE: u32 = 10;
+/// Upper bound on tickets moved by one batch transfer. Each ticket costs a
+/// ticket write, a provenance write and an event, and the duplicate check
+/// is quadratic, so an unbounded batch could exceed per-transaction
+/// resource limits.
+pub const MAX_BATCH_TRANSFER_SIZE: u32 = 20;
 const MINT_BASE_RESOURCE_UNITS: u64 = 5_000;
 const MINT_PER_TICKET_RESOURCE_UNITS: u64 = 1_200;
 const REFERRAL_DISCOUNT_BPS: i128 = 500;
@@ -2821,7 +2826,9 @@ impl LumentixContract {
     ///
     /// # Errors
     /// Returns `InvalidAmount` if `ticket_ids` is empty or contains the
-    /// same ticket ID more than once. Otherwise returns whatever
+    /// same ticket ID more than once, `BatchTransferLimitExceeded` if it
+    /// holds more than `MAX_BATCH_TRANSFER_SIZE` tickets, and
+    /// `InvalidAddress` if `to` is `from`. Otherwise returns whatever
     /// `validate_ticket_transfer` would return for the first ticket that
     /// fails validation.
     pub fn batch_transfer_tickets(
@@ -2857,10 +2864,12 @@ impl LumentixContract {
     ///
     /// # Errors
     /// Returns `InvalidAmount` if `ticket_ids` is empty, contains a
-    /// duplicate, or differs in length from `recipients`; `InvalidAddress`
-    /// if any recipient is `from` itself. Otherwise returns whatever
+    /// duplicate, or differs in length from `recipients`;
+    /// `BatchTransferLimitExceeded` if it holds more than
+    /// `MAX_BATCH_TRANSFER_SIZE` tickets; `InvalidAddress` if any recipient
+    /// is `from` itself. Otherwise returns whatever
     /// `validate_ticket_transfer` would return for the first bad ticket.
-    pub fn batch_transfer_tickets_to_recipients(
+    pub fn batch_transfer_to_recipients(
         env: Env,
         ticket_ids: Vec<u64>,
         recipients: Vec<Address>,
@@ -2902,6 +2911,9 @@ impl LumentixContract {
     ) -> Result<Vec<Ticket>, LumentixError> {
         if ticket_ids.is_empty() || ticket_ids.len() != recipients.len() {
             return Err(LumentixError::InvalidAmount);
+        }
+        if ticket_ids.len() > MAX_BATCH_TRANSFER_SIZE {
+            return Err(LumentixError::BatchTransferLimitExceeded);
         }
         if recipients.contains(from) {
             return Err(LumentixError::InvalidAddress);
@@ -7989,18 +8001,74 @@ impl LumentixContract {
 
         let mut promo = storage::get_promo_code(&env, event_id, &code)?;
 
-        let discount = (amount * promo.discount_bps as i128) / 10_000;
+        // The discount is rounded down, so the buyer never pays less than
+        // the exact discounted price. An amount large enough to overflow
+        // i128 is rejected with a typed error instead of a host panic.
+        let discount = amount
+            .checked_mul(promo.discount_bps as i128)
+            .ok_or(LumentixError::InvalidAmount)?
+            / 10_000;
         let discounted_amount = amount - discount;
 
-        promo.total_uses += 1;
+        promo.total_uses = promo
+            .total_uses
+            .checked_add(1)
+            .ok_or(LumentixError::PromoCodeGlobalLimitReached)?;
         storage::set_promo_code(&env, event_id, &code, &promo);
 
         let user_uses = storage::get_promo_user_usage(&env, event_id, &code, &user);
-        storage::set_promo_user_usage(&env, event_id, &code, &user, user_uses + 1);
+        let user_uses = user_uses
+            .checked_add(1)
+            .ok_or(LumentixError::PromoCodeUserLimitReached)?;
+        storage::set_promo_user_usage(&env, event_id, &code, &user, user_uses);
 
         PromoCodeApplied::emit(&env, event_id, code, user, amount, discounted_amount);
 
         Ok(discounted_amount)
+    }
+
+    /// Deactivate a promo code so it can no longer be redeemed. Only the
+    /// event organizer can deactivate. Deactivation is permanent; usage
+    /// counters are kept. Fails with `PromoCodeInactive` if the code is
+    /// already inactive.
+    pub fn deactivate_promo_code(
+        env: Env,
+        organizer: Address,
+        event_id: u64,
+        code: String,
+    ) -> Result<(), LumentixError> {
+        organizer.require_auth();
+
+        let event = storage::get_event(&env, event_id)?;
+        if event.organizer != organizer {
+            return Err(LumentixError::Unauthorized);
+        }
+
+        let mut promo = storage::get_promo_code(&env, event_id, &code)?;
+        if !promo.active {
+            return Err(LumentixError::PromoCodeInactive);
+        }
+        promo.active = false;
+        storage::set_promo_code(&env, event_id, &code, &promo);
+
+        PromoCodeDeactivated::emit(&env, event_id, code);
+
+        Ok(())
+    }
+
+    /// Return a promo code with its limits and global usage count, or
+    /// `PromoCodeNotFound`.
+    pub fn get_promo_code(
+        env: Env,
+        event_id: u64,
+        code: String,
+    ) -> Result<PromoCode, LumentixError> {
+        storage::get_promo_code(&env, event_id, &code)
+    }
+
+    /// Return how many times `user` has redeemed a promo code (0 if never).
+    pub fn get_promo_code_user_usage(env: Env, event_id: u64, code: String, user: Address) -> u32 {
+        storage::get_promo_user_usage(&env, event_id, &code, &user)
     }
     // ═══════════════════════════════════════════════════════════════════════
     // WalletConnect Session Management (#980)

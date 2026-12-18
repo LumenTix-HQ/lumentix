@@ -1,279 +1,200 @@
 import {
-  Controller,
-  Post,
-  Get,
-  Delete,
   Body,
-  UseGuards,
-  Request,
-  BadRequestException,
+  Controller,
+  Get,
   HttpCode,
   HttpStatus,
+  Post,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
-import { AuthGuard } from '@nestjs/passport';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { MfaService } from './mfa.service';
-import { UserRole } from '../../users/enums/user-role.enum';
-import { Roles } from '../../common/decorators/roles.decorator';
+import { AuthService } from '../auth.service';
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { BruteForceGuard } from '../../common/guards/brute-force.guard';
+import { Roles, Role } from '../../common/decorators/roles.decorator';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { AuthenticatedRequest } from '../../common/interfaces/authenticated-request.interface';
+import { AuditService } from '../../audit/audit.service';
+import { AuditAction } from '../../audit/entities/audit-log.entity';
+import { MfaCodeDto } from './dto/mfa-code.dto';
+import { EnableSmsMfaDto } from './dto/enable-sms-mfa.dto';
+import { VerifyMfaLoginDto } from './dto/verify-mfa-login.dto';
 
 @ApiTags('MFA')
 @Controller('auth/mfa')
 export class MfaController {
-  constructor(private mfaService: MfaService) {}
+  constructor(
+    private readonly mfaService: MfaService,
+    private readonly authService: AuthService,
+    private readonly auditService: AuditService,
+  ) {}
 
-  /**
-   * Initiate TOTP MFA setup
-   * Returns QR code and secret for user to scan
-   */
   @Post('enable-totp/init')
-  @UseGuards(AuthGuard('jwt'), RolesGuard)
-  @Roles(UserRole.ORGANIZER, UserRole.ADMIN)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ORGANIZER, Role.ADMIN)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Initialize TOTP MFA setup' })
-  @ApiResponse({
-    status: 201,
-    description: 'TOTP secret and QR code generated',
-    schema: {
-      properties: {
-        secret: { type: 'string', description: 'Base32-encoded TOTP secret' },
-        qrCode: { type: 'string', description: 'Data URL of QR code' },
-        manualEntryKey: {
-          type: 'string',
-          description: 'Manual entry key for TOTP',
-        },
-      },
-    },
+  @ApiOperation({
+    summary: 'Start TOTP enrolment',
+    description:
+      'Returns the secret and a QR code for an authenticator app. The secret is shown only here.',
   })
-  async initiateTotpSetup(@Request() req: any) {
-    const user = req.user;
-    if (user.mfaConfig?.enabled) {
-      throw new BadRequestException('MFA already enabled for this user');
-    }
-
-    return this.mfaService.generateTotpSecret(user);
+  @ApiResponse({ status: 201, description: 'TOTP secret and QR code' })
+  async initiateTotpSetup(@Req() req: AuthenticatedRequest) {
+    return this.mfaService.initiateTotpSetup(req.user.id);
   }
 
-  /**
-   * Verify TOTP token and enable MFA
-   */
   @Post('enable-totp/verify')
-  @UseGuards(AuthGuard('jwt'), RolesGuard)
-  @Roles(UserRole.ORGANIZER, UserRole.ADMIN)
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Verify TOTP and enable MFA' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ORGANIZER, Role.ADMIN)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Confirm TOTP enrolment and enable MFA' })
   @ApiResponse({
     status: 200,
-    description: 'MFA enabled successfully',
-    schema: {
-      properties: {
-        backupCodes: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Backup codes for account recovery',
-        },
-      },
-    },
+    description:
+      'MFA enabled. Returns backup codes (shown once) and an MFA-verified session; older sessions are revoked.',
   })
-  async verifyAndEnableTotpMfa(
-    @Request() req: any,
-    @Body()
-    body: {
-      totpToken: string;
-      totpSecret: string;
-    },
+  async enableTotpMfa(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: MfaCodeDto,
   ) {
-    const user = req.user;
-
-    if (!body.totpToken || body.totpToken.length !== 6) {
-      throw new BadRequestException('Invalid TOTP token format');
-    }
-
-    if (!body.totpSecret) {
-      throw new BadRequestException('TOTP secret is required');
-    }
-
-    return this.mfaService.enableTotpMfa(user, body.totpToken, body.totpSecret);
+    return this.enableMfa(req.user.id, dto.code);
   }
 
-  /**
-   * Enable SMS-based MFA
-   */
   @Post('enable-sms')
-  @UseGuards(AuthGuard('jwt'), RolesGuard)
-  @Roles(UserRole.ORGANIZER, UserRole.ADMIN)
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Enable SMS-based MFA' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ORGANIZER, Role.ADMIN)
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Start SMS enrolment and send a code' })
+  @ApiResponse({ status: 200, description: 'Verification code sent' })
+  async initiateSmsSetup(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: EnableSmsMfaDto,
+  ) {
+    return this.mfaService.initiateSmsSetup(req.user.id, dto.phoneNumber);
+  }
+
+  @Post('enable-sms/verify')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ORGANIZER, Role.ADMIN)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Confirm SMS enrolment and enable MFA' })
   @ApiResponse({
     status: 200,
-    description: 'SMS MFA enabled, verification code sent',
-    schema: {
-      properties: {
-        verificationCodeSent: {
-          type: 'boolean',
-          description: 'Whether verification code was sent',
-        },
-      },
-    },
+    description:
+      'MFA enabled. Returns backup codes (shown once) and an MFA-verified session; older sessions are revoked.',
   })
   async enableSmsMfa(
-    @Request() req: any,
-    @Body() body: { phoneNumber: string },
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: MfaCodeDto,
   ) {
-    const user = req.user;
-
-    if (user.mfaConfig?.enabled) {
-      throw new BadRequestException('MFA already enabled for this user');
-    }
-
-    if (!body.phoneNumber) {
-      throw new BadRequestException('Phone number is required');
-    }
-
-    return this.mfaService.enableSmsMfa(user, body.phoneNumber);
+    return this.enableMfa(req.user.id, dto.code);
   }
 
-  /**
-   * Verify MFA token (TOTP or SMS) during login
-   * This endpoint requires the user to have already provided username/password
-   */
   @Post('verify-token')
-  @UseGuards(AuthGuard('jwt'))
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Verify MFA token during login' })
+  @UseGuards(BruteForceGuard)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiResponse({
-    status: 200,
-    description: 'MFA token verified',
-    schema: {
-      properties: {
-        mfaSessionId: {
-          type: 'string',
-          description: 'Session ID after MFA verification',
-        },
-        accessToken: {
-          type: 'string',
-          description: 'Updated JWT with MFA verification',
-        },
-      },
-    },
+  @ApiOperation({
+    summary: 'Complete an MFA login',
+    description:
+      'Exchanges the mfa_token returned by POST /auth/login and a TOTP, SMS or backup code for access and refresh tokens.',
   })
-  async verifyMfaToken(
-    @Request() req: any,
-    @Body() body: { mfaToken: string },
-  ) {
-    const user = req.user;
-
-    if (!user.mfaConfig?.enabled) {
-      throw new BadRequestException('MFA not enabled for this user');
-    }
-
-    if (!body.mfaToken) {
-      throw new BadRequestException('MFA token is required');
-    }
-
-    let isValid = false;
-    if (user.mfaConfig.method === 'totp') {
-      isValid = await this.mfaService.verifyTotpToken(user, body.mfaToken);
-    } else if (user.mfaConfig.method === 'sms') {
-      isValid = await this.mfaService.verifySmsToken(user, body.mfaToken);
-    }
-
-    if (!isValid) {
-      throw new BadRequestException('Invalid or expired MFA token');
-    }
-
-    const mfaSessionId = await this.mfaService.createMfaSession(
-      user,
-      user.mfaConfig.method,
+  @ApiResponse({ status: 200, description: 'JWT tokens' })
+  @ApiResponse({ status: 401, description: 'Invalid challenge or code' })
+  async verifyMfaToken(@Body() dto: VerifyMfaLoginDto, @Req() req: any) {
+    return this.authService.verifyMfaLogin(
+      dto.mfaToken,
+      dto.code,
+      this.getIp(req),
     );
-
-    return {
-      mfaSessionId,
-      message: 'MFA verification successful',
-    };
   }
 
-  /**
-   * Get MFA status for current user
-   */
   @Get('status')
-  @UseGuards(AuthGuard('jwt'))
+  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get MFA status' })
-  @ApiResponse({
-    status: 200,
-    description: 'Current MFA status',
-    schema: {
-      properties: {
-        enabled: { type: 'boolean' },
-        method: {
-          type: 'string',
-          enum: ['totp', 'sms', null],
-        },
-        verifiedAt: { type: 'string', nullable: true },
-        backupCodesRemaining: { type: 'number' },
-      },
-    },
-  })
-  async getMfaStatus(@Request() req: any) {
-    const user = req.user;
-    return this.mfaService.getMfaStatus(user);
+  @ApiResponse({ status: 200, description: 'Current MFA status' })
+  async getMfaStatus(@Req() req: AuthenticatedRequest) {
+    return this.mfaService.getMfaStatus(req.user.id);
   }
 
-  /**
-   * Regenerate backup codes (requires current MFA verification)
-   */
   @Post('regenerate-backup-codes')
-  @UseGuards(AuthGuard('jwt'))
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Regenerate backup codes' })
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiResponse({
-    status: 200,
-    description: 'New backup codes generated',
-    schema: {
-      properties: {
-        backupCodes: {
-          type: 'array',
-          items: { type: 'string' },
-        },
-      },
-    },
-  })
-  async regenerateBackupCodes(@Request() req: any) {
-    const user = req.user;
-
-    if (!user.mfaConfig?.enabled) {
-      throw new BadRequestException('MFA not enabled for this user');
-    }
-
-    const backupCodes = await this.mfaService.regenerateBackupCodes(user);
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Replace backup codes (requires a current code)' })
+  @ApiResponse({ status: 200, description: 'New backup codes' })
+  async regenerateBackupCodes(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: MfaCodeDto,
+  ) {
+    const backupCodes = await this.mfaService.regenerateBackupCodes(
+      req.user.id,
+      dto.code,
+    );
+    await this.auditService.log({
+      action: AuditAction.MFA_BACKUP_CODES_REGENERATED,
+      userId: req.user.id,
+      resourceId: req.user.id,
+    });
     return { backupCodes };
   }
 
-  /**
-   * Disable MFA
-   */
-  @Delete('disable')
-  @UseGuards(AuthGuard('jwt'))
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Disable MFA' })
+  @Post('disable')
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiResponse({
-    status: 200,
-    description: 'MFA disabled successfully',
-  })
-  async disableMfa(@Request() req: any) {
-    const user = req.user;
-
-    if (!user.mfaConfig?.enabled) {
-      throw new BadRequestException('MFA not enabled for this user');
-    }
-
-    await this.mfaService.disableMfa(user);
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Disable MFA (requires a current code)' })
+  @ApiResponse({ status: 200, description: 'MFA disabled' })
+  @ApiResponse({ status: 401, description: 'Invalid MFA code' })
+  async disableMfa(@Req() req: AuthenticatedRequest, @Body() dto: MfaCodeDto) {
+    await this.mfaService.disableMfa(req.user.id, dto.code);
+    await this.auditService.log({
+      action: AuditAction.MFA_DISABLED,
+      userId: req.user.id,
+      resourceId: req.user.id,
+    });
     return { message: 'MFA disabled successfully' };
+  }
+
+  private async enableMfa(userId: string, code: string) {
+    const { method, backupCodes } = await this.mfaService.enableMfa(
+      userId,
+      code,
+    );
+    const tokens = await this.authService.startMfaVerifiedSession(userId);
+    await this.auditService.log({
+      action: AuditAction.MFA_ENABLED,
+      userId,
+      resourceId: userId,
+      meta: { method },
+    });
+    return { method, backupCodes, ...tokens };
+  }
+
+  private getIp(request: any): string {
+    const forwarded = request?.headers?.['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) {
+      return forwarded.split(',')[0].trim();
+    }
+    return String(
+      request?.ip ?? request?.connection?.remoteAddress ?? '',
+    ).trim();
   }
 }

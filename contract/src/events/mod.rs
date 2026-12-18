@@ -256,7 +256,7 @@ impl BatchTicketsTransferred {
 }
 
 /// Event emitted by
-/// [`crate::lumentix_contract::LumentixContract::batch_transfer_tickets_to_recipients`].
+/// [`crate::lumentix_contract::LumentixContract::batch_transfer_to_recipients`].
 /// `recipients[i]` is the new owner of `ticket_ids[i]`.
 pub struct BatchTicketsDistributed;
 
@@ -1783,6 +1783,15 @@ impl PromoCodeApplied {
             (symbol_short!("promoappl"),),
             (event_id, code, user, original_amount, discounted_amount),
         );
+    }
+}
+
+/// Emitted when an organizer deactivates a promo code
+pub struct PromoCodeDeactivated;
+impl PromoCodeDeactivated {
+    pub fn emit(env: &Env, event_id: u64, code: String) {
+        env.events()
+            .publish((symbol_short!("promodeac"),), (event_id, code));
     }
 }
 

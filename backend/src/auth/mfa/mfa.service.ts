@@ -1,35 +1,100 @@
-import { Injectable, BadRequestException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import * as crypto from 'crypto';
 import * as speakeasy from 'speakeasy';
 import * as QRCode from 'qrcode';
-import { User } from '../../users/entities/user.entity';
+import {
+  MfaMethod,
+  User,
+  UserMfaConfig,
+} from '../../users/entities/user.entity';
+import { EncryptionService } from '../../common/encryption/encryption.service';
+import { MFA_SMS_SENDER, MfaSmsSender } from './mfa-sms.sender';
 
+/** Seconds per TOTP time step (RFC 6238 default, what authenticator apps use). */
+export const TOTP_STEP_SECONDS = 30;
+/** Accept the previous and next step too (±30s clock drift), nothing wider. */
+export const TOTP_WINDOW = 1;
+export const SMS_CODE_TTL_SECONDS = 5 * 60;
+/** An unconfirmed enrolment (secret shown, no code entered yet) expires. */
+export const MFA_SETUP_TTL_SECONDS = 15 * 60;
+export const BACKUP_CODE_COUNT = 10;
+
+const E164 = /^\+[1-9]\d{6,14}$/;
+
+export interface MfaStatus {
+  enabled: boolean;
+  method: MfaMethod | null;
+  verifiedAt: string | null;
+  backupCodesRemaining: number;
+  setupPending: boolean;
+}
+
+/**
+ * TOTP / SMS second factor for user accounts.
+ *
+ * Enrolment is two-step: `initiateTotpSetup` / `initiateSmsSetup` stores a
+ * pending secret, `enableMfa` (enable_mfa) turns MFA on once the user proves
+ * they hold it. `verifyMfaToken` (verify_mfa_token) checks a TOTP, SMS or
+ * backup code for an enrolled user; `disableMfa` (disable_mfa) needs a valid
+ * current code.
+ */
 @Injectable()
 export class MfaService {
   constructor(
     @InjectRepository(User)
-    private userRepository: Repository<User>,
+    private readonly userRepository: Repository<User>,
+    private readonly encryptionService: EncryptionService,
+    @Inject(MFA_SMS_SENDER)
+    private readonly smsSender: MfaSmsSender,
   ) {}
 
+  static isEnabled(config: UserMfaConfig | null | undefined): boolean {
+    return config?.enabled === true && !!config.method;
+  }
+
+  // ─── Enrolment ──────────────────────────────────────────────────────────────
+
   /**
-   * Generate TOTP secret and QR code for initial MFA setup
+   * Start TOTP enrolment. The secret is returned here, once, so the user can
+   * add it to an authenticator app; it is stored encrypted and never returned
+   * again.
    */
-  async generateTotpSecret(user: User): Promise<{
+  async initiateTotpSetup(userId: string): Promise<{
     secret: string;
     qrCode: string;
     manualEntryKey: string;
   }> {
+    const user = await this.loadUser(userId);
+    this.assertNotEnabled(user);
+
     const secret = speakeasy.generateSecret({
       name: `LumenTix (${user.email})`,
       issuer: 'LumenTix',
-      length: 32,
+      length: 20,
     });
-
     if (!secret.otpauth_url) {
       throw new BadRequestException('Could not build the authenticator URL');
     }
     const qrCode = await QRCode.toDataURL(secret.otpauth_url);
+
+    user.mfaConfig = {
+      enabled: false,
+      method: null,
+      pending: {
+        method: 'totp',
+        totpSecret: this.encryptionService.encrypt(secret.base32),
+        createdAt: new Date().toISOString(),
+      },
+    };
+    await this.userRepository.save(user);
 
     return {
       secret: secret.base32,
@@ -38,215 +103,295 @@ export class MfaService {
     };
   }
 
-  /**
-   * Verify TOTP token and enable MFA
-   */
-  async enableTotpMfa(
-    user: User,
-    totpToken: string,
-    totpSecret: string,
-  ): Promise<{ backupCodes: string[] }> {
-    const isValidToken = speakeasy.totp.verify({
-      secret: totpSecret,
-      encoding: 'base32',
-      token: totpToken,
-      window: 2,
-    });
-
-    if (!isValidToken) {
-      throw new BadRequestException('Invalid TOTP token');
-    }
-
-    // Generate backup codes for account recovery
-    const backupCodes = this.generateBackupCodes();
-
-    // Update user with MFA config
-    user.mfaConfig = {
-      enabled: true,
-      method: 'totp',
-      totpSecret, // In production, encrypt this value
-      verifiedAt: new Date().toISOString(),
-    };
-
-    // Store backup codes (hashed in production)
-    user.mfaConfig.backupCodes = backupCodes;
-
-    await this.userRepository.save(user);
-
-    return { backupCodes };
-  }
-
-  /**
-   * Enable SMS-based MFA
-   */
-  async enableSmsMfa(
-    user: User,
+  /** Start SMS enrolment: store the phone number and text it a code. */
+  async initiateSmsSetup(
+    userId: string,
     phoneNumber: string,
-  ): Promise<{ verificationCodeSent: boolean }> {
-    // Validate phone number format
-    const phoneRegex = /^\+?[1-9]\d{1,14}$/;
-    if (!phoneRegex.test(phoneNumber)) {
-      throw new BadRequestException('Invalid phone number format');
+  ): Promise<{ verificationCodeSent: boolean; expiresInSeconds: number }> {
+    if (!E164.test(phoneNumber)) {
+      throw new BadRequestException(
+        'Phone number must be in E.164 format, e.g. +14155550123',
+      );
     }
+    const user = await this.loadUser(userId);
+    this.assertNotEnabled(user);
 
-    // Update user with MFA config
+    const code = this.generateNumericCode();
     user.mfaConfig = {
-      enabled: true,
-      method: 'sms',
-      phoneNumber, // In production, encrypt this value
-      verifiedAt: new Date().toISOString(),
+      enabled: false,
+      method: null,
+      pending: {
+        method: 'sms',
+        phoneNumber: this.encryptionService.encrypt(phoneNumber),
+        createdAt: new Date().toISOString(),
+      },
+      smsCode: this.buildSmsCode(code),
     };
-
     await this.userRepository.save(user);
+    await this.smsSender.send(phoneNumber, this.smsMessage(code));
 
-    // In production, send actual SMS verification code via Twilio/etc
-    // For now, this is a placeholder
-    return { verificationCodeSent: true };
+    return {
+      verificationCodeSent: true,
+      expiresInSeconds: SMS_CODE_TTL_SECONDS,
+    };
   }
 
   /**
-   * Verify TOTP token during login
+   * enable_mfa: confirm the pending enrolment with a code from the
+   * authenticator app (TOTP) or the SMS just sent, then turn MFA on.
+   * Returns the backup codes; this is the only time they are shown.
    */
-  async verifyTotpToken(user: User, token: string): Promise<boolean> {
-    if (!user.mfaConfig?.enabled || user.mfaConfig?.method !== 'totp') {
-      throw new BadRequestException('TOTP MFA not enabled for this user');
-    }
+  async enableMfa(
+    userId: string,
+    code: string,
+  ): Promise<{ method: MfaMethod; backupCodes: string[] }> {
+    const user = await this.loadUser(userId);
+    this.assertNotEnabled(user);
 
-    const secret = user.mfaConfig.totpSecret;
-    if (!secret) {
-      throw new UnauthorizedException('MFA secret not found');
+    const pending = user.mfaConfig?.pending;
+    if (!pending) {
+      throw new BadRequestException('No MFA setup is in progress');
     }
-
-    // Check if token is a backup code
     if (
-      user.mfaConfig.backupCodes &&
-      user.mfaConfig.backupCodes.includes(token)
+      Date.now() - new Date(pending.createdAt).getTime() >
+      MFA_SETUP_TTL_SECONDS * 1000
     ) {
-      // Remove used backup code
-      user.mfaConfig.backupCodes = user.mfaConfig.backupCodes.filter(
-        (code) => code !== token,
+      throw new BadRequestException('MFA setup has expired; start again');
+    }
+
+    const config: UserMfaConfig = user.mfaConfig ?? {};
+    let lastTotpStep: number | undefined;
+    if (pending.method === 'totp') {
+      const step = this.matchTotpStep(
+        this.decrypt(pending.totpSecret),
+        code,
+        undefined,
       );
-      await this.userRepository.save(user);
+      if (step === null) {
+        throw new BadRequestException('Invalid verification code');
+      }
+      lastTotpStep = step;
+    } else if (!this.matchSmsCode(config, code)) {
+      throw new BadRequestException('Invalid or expired verification code');
+    }
+
+    const backupCodes = this.generateBackupCodes();
+    user.mfaConfig = {
+      enabled: true,
+      method: pending.method,
+      totpSecret: pending.totpSecret,
+      phoneNumber: pending.phoneNumber,
+      backupCodes: backupCodes.map((c) => this.hashCode(c)),
+      verifiedAt: new Date().toISOString(),
+      lastTotpStep,
+      pending: null,
+      smsCode: null,
+    };
+    await this.userRepository.save(user);
+
+    return { method: pending.method, backupCodes };
+  }
+
+  // ─── Verification ───────────────────────────────────────────────────────────
+
+  /**
+   * verify_mfa_token: check a second-factor code for a user with MFA on.
+   * Accepts the current TOTP code (or the SMS code last sent) or an unused
+   * backup code. TOTP codes and backup codes are single-use.
+   */
+  async verifyMfaToken(userId: string, code: string): Promise<boolean> {
+    const user = await this.loadUser(userId);
+    const config = user.mfaConfig;
+    if (!config || !MfaService.isEnabled(config)) {
+      throw new BadRequestException('MFA is not enabled for this user');
+    }
+    const candidate = String(code ?? '').trim();
+    if (!candidate) return false;
+
+    if (config.method === 'totp') {
+      const step = this.matchTotpStep(
+        this.decrypt(config.totpSecret),
+        candidate,
+        config.lastTotpStep,
+      );
+      if (step !== null) {
+        config.lastTotpStep = step;
+        await this.persistConfig(user, config);
+        return true;
+      }
+    } else if (
+      config.method === 'sms' &&
+      this.matchSmsCode(config, candidate)
+    ) {
+      config.smsCode = null;
+      await this.persistConfig(user, config);
       return true;
     }
 
-    // Verify TOTP token
-    const isValidToken = speakeasy.totp.verify({
-      secret,
-      encoding: 'base32',
-      token,
-      window: 2,
-    });
-
-    return isValidToken;
+    const backupHash = this.hashCode(this.normalizeBackupCode(candidate));
+    const backupCodes = config.backupCodes ?? [];
+    const index = backupCodes.findIndex((h) => this.safeEqual(h, backupHash));
+    if (index >= 0) {
+      config.backupCodes = backupCodes.filter((_, i) => i !== index);
+      await this.persistConfig(user, config);
+      return true;
+    }
+    return false;
   }
 
-  /**
-   * Verify SMS token during login
-   */
-  async verifySmsToken(user: User, token: string): Promise<boolean> {
-    if (!user.mfaConfig?.enabled || user.mfaConfig?.method !== 'sms') {
-      throw new BadRequestException('SMS MFA not enabled for this user');
+  /** Text a fresh login code to a user whose second factor is SMS. */
+  async sendLoginSmsCode(userId: string): Promise<void> {
+    const user = await this.loadUser(userId);
+    const config = user.mfaConfig;
+    if (!config || !MfaService.isEnabled(config) || config.method !== 'sms') {
+      return;
     }
-
-    // In production, verify against sent code stored in cache/DB with TTL
-    // This is a placeholder - actual implementation depends on SMS provider
-    const isValid = token.length === 6 && /^\d+$/.test(token);
-
-    return isValid;
+    const code = this.generateNumericCode();
+    config.smsCode = this.buildSmsCode(code);
+    await this.persistConfig(user, config);
+    await this.smsSender.send(
+      this.decrypt(config.phoneNumber),
+      this.smsMessage(code),
+    );
   }
 
-  /**
-   * Create MFA session after successful verification
-   */
-  async createMfaSession(
-    user: User,
-    method: 'totp' | 'sms',
-  ): Promise<string> {
-    const sessionId = this.generateSessionId();
+  // ─── Management ─────────────────────────────────────────────────────────────
 
-    if (!user.mfaSessions) {
-      user.mfaSessions = [];
+  /** disable_mfa: turn MFA off. Requires a valid current code. */
+  async disableMfa(userId: string, code: string): Promise<void> {
+    if (!(await this.verifyMfaToken(userId, code))) {
+      throw new UnauthorizedException('Invalid MFA code');
     }
-
-    user.mfaSessions.push({
-      sessionId,
-      createdAt: new Date().toISOString(),
-      verifiedAt: new Date().toISOString(),
-      method,
-    });
-
-    // Keep only last 10 sessions
-    if (user.mfaSessions.length > 10) {
-      user.mfaSessions = user.mfaSessions.slice(-10);
-    }
-
-    await this.userRepository.save(user);
-
-    return sessionId;
-  }
-
-  /**
-   * Disable MFA for user
-   */
-  async disableMfa(user: User): Promise<void> {
+    const user = await this.loadUser(userId);
     user.mfaConfig = null;
     user.mfaSessions = null;
     await this.userRepository.save(user);
   }
 
-  /**
-   * Get MFA status for user
-   */
-  async getMfaStatus(user: User): Promise<{
-    enabled: boolean;
-    method: 'totp' | 'sms' | null;
-    verifiedAt: string | null;
-    backupCodesRemaining: number;
-  }> {
+  /** Replace all backup codes. Requires a valid current code. */
+  async regenerateBackupCodes(userId: string, code: string): Promise<string[]> {
+    if (!(await this.verifyMfaToken(userId, code))) {
+      throw new UnauthorizedException('Invalid MFA code');
+    }
+    const user = await this.loadUser(userId);
+    const config = user.mfaConfig ?? {};
+    const backupCodes = this.generateBackupCodes();
+    config.backupCodes = backupCodes.map((c) => this.hashCode(c));
+    await this.persistConfig(user, config);
+    return backupCodes;
+  }
+
+  /** Status for the account settings page. Never includes secrets. */
+  async getMfaStatus(userId: string): Promise<MfaStatus> {
+    const user = await this.loadUser(userId);
+    const config = user.mfaConfig;
+    const enabled = MfaService.isEnabled(config);
     return {
-      enabled: user.mfaConfig?.enabled || false,
-      method: user.mfaConfig?.method || null,
-      verifiedAt: user.mfaConfig?.verifiedAt || null,
-      backupCodesRemaining: user.mfaConfig?.backupCodes?.length || 0,
+      enabled,
+      method: enabled ? (config?.method ?? null) : null,
+      verifiedAt: enabled ? (config?.verifiedAt ?? null) : null,
+      backupCodesRemaining: enabled ? (config?.backupCodes?.length ?? 0) : 0,
+      setupPending: !enabled && !!config?.pending,
     };
   }
 
-  /**
-   * Generate array of backup codes
-   */
-  private generateBackupCodes(): string[] {
-    const codes: string[] = [];
-    for (let i = 0; i < 10; i++) {
-      const code = Math.random()
-        .toString(36)
-        .substring(2, 10)
-        .toUpperCase();
-      codes.push(code);
-    }
-    return codes;
+  // ─── Helpers ────────────────────────────────────────────────────────────────
+
+  private async loadUser(userId: string): Promise<User> {
+    const user = await this.userRepository.findOne({ where: { id: userId } });
+    if (!user) throw new NotFoundException('User not found');
+    return user;
   }
 
-  /**
-   * Generate unique session ID
-   */
-  private generateSessionId(): string {
-    return `mfa_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+  private assertNotEnabled(user: User): void {
+    if (MfaService.isEnabled(user.mfaConfig)) {
+      throw new BadRequestException('MFA is already enabled for this user');
+    }
   }
 
-  /**
-   * Regenerate backup codes (requires MFA verification first)
-   */
-  async regenerateBackupCodes(user: User): Promise<string[]> {
-    if (!user.mfaConfig?.enabled) {
-      throw new BadRequestException('MFA not enabled for this user');
-    }
-
-    const backupCodes = this.generateBackupCodes();
-    user.mfaConfig.backupCodes = backupCodes;
-
+  /** jsonb columns are only written when the object reference changes. */
+  private async persistConfig(
+    user: User,
+    config: UserMfaConfig,
+  ): Promise<void> {
+    user.mfaConfig = { ...config };
     await this.userRepository.save(user);
+  }
 
-    return backupCodes;
+  private decrypt(value: string | undefined): string {
+    if (!value) throw new UnauthorizedException('MFA secret not found');
+    return this.encryptionService.decrypt(value);
+  }
+
+  /**
+   * Returns the time step the code belongs to, or null when it does not
+   * match. A step at or before `lastStep` is rejected so a code cannot be
+   * replayed inside its validity window.
+   */
+  private matchTotpStep(
+    secret: string,
+    code: string,
+    lastStep: number | undefined,
+  ): number | null {
+    if (!/^\d{6}$/.test(code)) return null;
+    const delta = speakeasy.totp.verifyDelta({
+      secret,
+      encoding: 'base32',
+      token: code,
+      window: TOTP_WINDOW,
+      step: TOTP_STEP_SECONDS,
+    });
+    if (!delta) return null;
+    const step =
+      Math.floor(Date.now() / 1000 / TOTP_STEP_SECONDS) + delta.delta;
+    if (lastStep !== undefined && step <= lastStep) return null;
+    return step;
+  }
+
+  private matchSmsCode(config: UserMfaConfig, code: string): boolean {
+    const sms = config.smsCode;
+    if (!sms || !/^\d{6}$/.test(code)) return false;
+    if (new Date(sms.expiresAt).getTime() <= Date.now()) return false;
+    return this.safeEqual(sms.hash, this.hashCode(code));
+  }
+
+  private buildSmsCode(code: string): { hash: string; expiresAt: string } {
+    return {
+      hash: this.hashCode(code),
+      expiresAt: new Date(
+        Date.now() + SMS_CODE_TTL_SECONDS * 1000,
+      ).toISOString(),
+    };
+  }
+
+  private smsMessage(code: string): string {
+    return `Your LumenTix verification code is ${code}. It expires in ${SMS_CODE_TTL_SECONDS / 60} minutes.`;
+  }
+
+  private generateNumericCode(): string {
+    return crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+  }
+
+  /** 10 hex characters shown as XXXXX-XXXXX. */
+  private generateBackupCodes(): string[] {
+    return Array.from({ length: BACKUP_CODE_COUNT }, () => {
+      const raw = crypto.randomBytes(5).toString('hex').toUpperCase();
+      return `${raw.slice(0, 5)}-${raw.slice(5)}`;
+    });
+  }
+
+  private normalizeBackupCode(code: string): string {
+    const raw = code.replace(/[\s-]/g, '').toUpperCase();
+    return raw.length === 10 ? `${raw.slice(0, 5)}-${raw.slice(5)}` : raw;
+  }
+
+  private hashCode(code: string): string {
+    return crypto.createHash('sha256').update(code).digest('hex');
+  }
+
+  private safeEqual(a: string, b: string): boolean {
+    const left = Buffer.from(a);
+    const right = Buffer.from(b);
+    return left.length === right.length && crypto.timingSafeEqual(left, right);
   }
 }

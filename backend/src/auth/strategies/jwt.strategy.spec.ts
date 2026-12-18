@@ -30,7 +30,7 @@ describe('JwtStrategy', () => {
       role: 'ADMIN',
     });
 
-    expect(result).toEqual({ id: 'user-1', role: 'event_goer' });
+    expect(result).toEqual({ id: 'user-1', role: 'event_goer', mfa: false });
   });
 
   it('rejects a blocked user', async () => {
