@@ -59,7 +59,7 @@ use crate::types::{
     EventReview, EventStatus, IdentityCredential, IdentityProof, IdentityProvider, InsurancePolicy,
     MemorabiliaClaim, MerchVoucher, NftCollectible, OrganizerReputation, PromoCode, RarityTier, ReferralLinkRecord,
     ResalePriceCeiling, ScheduleVote, ScheduleVoteCastRecord, Seat, SeatUpgradeBid, SurveyResults, Ticket,
-    TicketDidAssociation, TicketTransferRecord, TransferBlackout, UpgradeGovernanceConfig,
+    ProvenanceChain, TicketDidAssociation, TicketTransferRecord, TransferBlackout, UpgradeGovernanceConfig,
     UpgradeProposal,
     UpgradeState, UpgradeVote, VenueLayout, VenueSection, VipTier, WaitlistOffer, PriceTier,
     PricingSchedule, MintGasUsage, StreamDeliveryConfig, StreamPerformanceMetrics,
@@ -1262,6 +1262,44 @@ impl LumentixContract {
         // Verify the ticket exists before returning history
         storage::get_ticket(&env, ticket_id)?;
         Ok(storage::get_ticket_transfer_history(&env, ticket_id))
+    }
+
+    /// Return a ticket's ownership provenance (Issue #1837) so a secondary
+    /// market buyer can check where it came from. `is_continuous` is the
+    /// authenticity signal: it is `false` if any hop does not start at the
+    /// previous holder or the chain does not end at the current owner.
+    /// Read-only. Returns TicketNotFound if the ticket does not exist.
+    pub fn fetch_provenance_chain(
+        env: Env,
+        ticket_id: u64,
+    ) -> Result<ProvenanceChain, LumentixError> {
+        let ticket = storage::get_ticket(&env, ticket_id)?;
+        let transfers = storage::get_ticket_transfer_history(&env, ticket_id);
+        let original_owner = match transfers.first() {
+            Some(first) => first.from,
+            None => ticket.owner.clone(),
+        };
+
+        let mut holder = original_owner.clone();
+        let mut is_continuous = true;
+        for record in transfers.iter() {
+            if record.from != holder {
+                is_continuous = false;
+            }
+            holder = record.to;
+        }
+        if holder != ticket.owner {
+            is_continuous = false;
+        }
+
+        Ok(ProvenanceChain {
+            ticket_id,
+            event_id: ticket.event_id,
+            original_owner,
+            current_owner: ticket.owner,
+            transfers,
+            is_continuous,
+        })
     }
 
     /// Configure a blackout window during which peer-to-peer ticket transfers are locked.
@@ -5955,8 +5993,16 @@ impl LumentixContract {
         // Update ticket ownership if on same chain (for Stellar-to-Stellar simulated)
         // In production, the ticket would be minted/burned across chains
         let mut ticket = storage::get_ticket(&env, transfer.ticket_id)?;
+        let previous_owner = ticket.owner.clone();
         ticket.owner = transfer.recipient.clone();
         storage::set_ticket(&env, transfer.ticket_id, &ticket);
+        // Keep the provenance chain unbroken across bridge transfers (#1837).
+        Self::record_ownership_transfer(
+            &env,
+            transfer.ticket_id,
+            &previous_owner,
+            &transfer.recipient,
+        );
 
         // Finalize transfer
         transfer.status = CrossChainTransferStatus::Completed;
@@ -7145,6 +7191,14 @@ impl LumentixContract {
         let event_id = ticket.event_id;
         ticket.owner = to.clone();
         storage::set_ticket(env, ticket_id, ticket);
+        Self::record_ownership_transfer(env, ticket_id, &from, &to);
+        TicketTransferred::emit(env, ticket_id, event_id, from, to);
+    }
+
+    /// Append one hop to a ticket's provenance chain (Issue #1837). Every
+    /// path that changes `ticket.owner` must call this, or
+    /// `fetch_provenance_chain` reports the chain as broken.
+    fn record_ownership_transfer(env: &Env, ticket_id: u64, from: &Address, to: &Address) {
         storage::append_ticket_transfer_history(
             env,
             ticket_id,
@@ -7154,7 +7208,6 @@ impl LumentixContract {
                 timestamp: env.ledger().timestamp(),
             },
         );
-        TicketTransferred::emit(env, ticket_id, event_id, from, to);
     }
 
     // Issue #700: Zero-knowledge proof of ticket ownership

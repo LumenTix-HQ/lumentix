@@ -1071,6 +1071,12 @@ fn test_complete_cross_chain_transfer() {
         crate::storage::get_ticket(&env, ticket_id).unwrap()
     });
     assert_eq!(ticket.owner, recipient);
+
+    // The bridge hop is part of the ticket's provenance (#1837).
+    let provenance = client.fetch_provenance_chain(&ticket_id);
+    assert_eq!(provenance.transfers.len(), 1);
+    assert_eq!(provenance.original_owner, buyer);
+    assert!(provenance.is_continuous);
 }
 
 #[test]

@@ -131,6 +131,24 @@ pub struct Ticket {
     pub accessibility_type: Option<String>,
 }
 
+/// A ticket's ownership provenance (Issue #1837): who first held it, who
+/// holds it now, and every recorded hop in between, oldest first.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProvenanceChain {
+    pub ticket_id: u64,
+    pub event_id: u64,
+    /// First holder: the sender of the first recorded transfer, or the
+    /// current owner if the ticket was never transferred.
+    pub original_owner: Address,
+    pub current_owner: Address,
+    pub transfers: Vec<TicketTransferRecord>,
+    /// `true` when each hop starts where the previous one ended and the last
+    /// hop ends at the current owner. `false` means an ownership change was
+    /// not recorded, so the history cannot be trusted as proof of custody.
+    pub is_continuous: bool,
+}
+
 /// A single record in a ticket's transfer history
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
