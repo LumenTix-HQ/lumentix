@@ -358,6 +358,41 @@ contract.create_event(..., name: "Concert", ...); // Success
 
 ---
 
+### 214-220. Promo code errors
+
+Returned by `create_promo_code`, `validate_promo_code_limits`,
+`apply_promo_code_discount` and `deactivate_promo_code`.
+
+| Code | Name | When it occurs |
+|------|------|----------------|
+| 214 | `PromoCodeNotFound` | No code with this name exists for the event |
+| 215 | `PromoCodeAlreadyExists` | `create_promo_code` with a name already used for the event |
+| 216 | `PromoCodeExpired` | Ledger time is past `expires_at` (a code is still valid at exactly `expires_at`) |
+| 217 | `PromoCodeInactive` | The organizer called `deactivate_promo_code`, or tries to deactivate it twice |
+| 218 | `PromoCodeGlobalLimitReached` | `total_uses` has reached `max_global_uses` (0 means unlimited) |
+| 219 | `PromoCodeUserLimitReached` | The user has redeemed the code `max_uses_per_user` times (0 means unlimited) |
+| 220 | `InvalidPromoDiscount` | `discount_bps` is 0 or above 10000 |
+
+Related: `create_promo_code` returns `InvalidTimeRange` (15) when
+`expires_at` is not in the future, and `apply_promo_code_discount` returns
+`InvalidAmount` (13) for a non-positive amount or one so large the discount
+calculation would overflow.
+
+---
+
+### 307. BatchTransferLimitExceeded
+
+**Code**: 307  
+**Description**: A batch ticket transfer holds more tickets than `MAX_BATCH_TRANSFER_SIZE` (20).
+
+**When it occurs**:
+- `batch_transfer_tickets` or `batch_transfer_to_recipients` is called with more than 20 ticket IDs
+
+**Resolution**:
+- Split the group transfer into several batches of at most 20 tickets
+
+---
+
 ## Error Handling Best Practices
 
 ### 1. Always Check Return Values
