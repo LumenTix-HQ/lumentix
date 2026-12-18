@@ -351,3 +351,137 @@ fn geo_rules_are_per_event() {
     // And a fence on one event does not leak into another's rule set.
     assert!(client.get_geo_fence_rules(&open).is_none());
 }
+
+// ── Transfers and region-list bounds (Issue #1842) ─────────────────────────
+
+/// `count` distinct, valid two-letter codes: "AA", "AB", ...
+fn many_regions(env: &Env, count: u32) -> GeoFenceRules {
+    let mut list = Vec::new(env);
+    for i in 0..count {
+        let code = [b'A' + (i / 26) as u8, b'A' + (i % 26) as u8];
+        list.push_back(String::from_bytes(env, &code));
+    }
+    GeoFenceRules {
+        enabled: true,
+        mode: GeoRestrictionMode::Blocklist,
+        regions: list,
+    }
+}
+
+/// A geo-fenced (US-only) event with one ticket held by an attested US buyer.
+fn fenced_ticket(env: &Env, client: &LumentixContractClient) -> (u64, u64, Address) {
+    let organizer = Address::generate(env);
+    let holder = Address::generate(env);
+    let event_id = publish_event(env, client, &organizer, 100, 10);
+    client.set_geo_fence_rules(
+        &organizer,
+        &event_id,
+        &make_rules(env, GeoRestrictionMode::Allowlist, &["US"], true),
+    );
+    client.enforce_geo_restriction(&holder, &event_id, &String::from_str(env, "US"));
+    let ticket_id = client.purchase_ticket(&holder, &event_id, &100i128);
+    (event_id, ticket_id, holder)
+}
+
+#[test]
+fn transfer_requires_recipient_attestation_when_fenced() {
+    let env = Env::default();
+    env.ledger().with_mut(|li| li.timestamp = 1_000);
+    let client = setup(&env);
+    let (event_id, ticket_id, holder) = fenced_ticket(&env, &client);
+    let recipient = Address::generate(&env);
+
+    assert_eq!(
+        client.try_transfer_ticket(&ticket_id, &holder, &recipient),
+        Err(Ok(LumentixError::BuyerLocationRequired))
+    );
+
+    client.enforce_geo_restriction(&recipient, &event_id, &String::from_str(&env, "US"));
+    client.transfer_ticket(&ticket_id, &holder, &recipient);
+    assert_eq!(client.get_ticket_info(&ticket_id).owner, recipient);
+}
+
+#[test]
+fn transfer_to_recipient_outside_fence_is_rejected() {
+    let env = Env::default();
+    env.ledger().with_mut(|li| li.timestamp = 1_000);
+    let client = setup(&env);
+    let (event_id, ticket_id, holder) = fenced_ticket(&env, &client);
+    let recipient = Address::generate(&env);
+
+    // The recipient cannot attest a blocked region...
+    assert!(client
+        .try_enforce_geo_restriction(&recipient, &event_id, &String::from_str(&env, "GB"))
+        .is_err());
+    // ...so the transfer fails and the ticket stays with the holder.
+    assert!(client
+        .try_transfer_ticket(&ticket_id, &holder, &recipient)
+        .is_err());
+    assert_eq!(client.get_ticket_info(&ticket_id).owner, holder);
+}
+
+#[test]
+fn batch_transfer_checks_every_recipient_before_writing() {
+    let env = Env::default();
+    env.ledger().with_mut(|li| li.timestamp = 1_000);
+    let client = setup(&env);
+    let (event_id, first, holder) = fenced_ticket(&env, &client);
+    let second = client.purchase_ticket(&holder, &event_id, &100i128);
+
+    let attested = Address::generate(&env);
+    let unattested = Address::generate(&env);
+    client.enforce_geo_restriction(&attested, &event_id, &String::from_str(&env, "US"));
+
+    let mut ids = Vec::new(&env);
+    ids.push_back(first);
+    ids.push_back(second);
+    let mut recipients = Vec::new(&env);
+    recipients.push_back(attested.clone());
+    recipients.push_back(unattested);
+
+    assert_eq!(
+        client.try_batch_transfer_tickets_to_recipients(&ids, &recipients, &holder),
+        Err(Ok(LumentixError::BuyerLocationRequired))
+    );
+    // All-or-nothing: the valid first transfer was not applied either.
+    assert_eq!(client.get_ticket_info(&first).owner, holder);
+
+    client.batch_transfer_tickets(&ids, &attested, &holder);
+    assert_eq!(client.get_ticket_info(&second).owner, attested);
+}
+
+#[test]
+fn set_geo_fence_rules_bounds_and_dedupes_regions() {
+    let env = Env::default();
+    env.ledger().with_mut(|li| li.timestamp = 1_000);
+    let client = setup(&env);
+    let organizer = Address::generate(&env);
+    let event_id = publish_event(&env, &client, &organizer, 100, 10);
+    let max = crate::lumentix_contract::MAX_GEO_FENCE_REGIONS;
+
+    client.set_geo_fence_rules(&organizer, &event_id, &many_regions(&env, max));
+    assert_eq!(
+        client.get_geo_fence_rules(&event_id).unwrap().regions.len(),
+        max
+    );
+
+    assert_eq!(
+        client.try_set_geo_fence_rules(&organizer, &event_id, &many_regions(&env, max + 1)),
+        Err(Ok(LumentixError::InvalidGeoFenceRules))
+    );
+
+    client.set_geo_fence_rules(
+        &organizer,
+        &event_id,
+        &make_rules(
+            &env,
+            GeoRestrictionMode::Allowlist,
+            &["US", "us", "NG", "US"],
+            true,
+        ),
+    );
+    assert_eq!(
+        client.get_geo_fence_rules(&event_id).unwrap().regions.len(),
+        2
+    );
+}
