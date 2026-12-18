@@ -53,9 +53,17 @@ export class AuditService {
    * resource and the metadata blob, so an organizer can paste an ID or a word
    * out of a gift message and still land on the right row. It is combined
    * (AND) with the structured filters rather than replacing them.
+   *
+   * `resourceIds`, when given, limits the results to records on those
+   * resources; the organizer audit trail uses it to scope a query to the
+   * caller's own events (issue #1862).
    */
-  async findLogs(dto: ListAuditLogsDto) {
+  async findLogs(dto: ListAuditLogsDto, resourceIds?: string[]) {
     const qb = this.auditLogRepository.createQueryBuilder('log');
+
+    if (resourceIds) {
+      qb.andWhere('log.resourceId IN (:...resourceIds)', { resourceIds });
+    }
 
     if (dto.action) {
       qb.andWhere('log.action = :action', { action: dto.action });
