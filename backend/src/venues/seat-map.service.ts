@@ -78,6 +78,15 @@ export class SeatMapService {
     };
   }
 
+  async render_seat_map(eventId: string): Promise<{
+    eventId: string;
+    svg: string;
+    seats: Seat[];
+    metadata: any;
+  }> {
+    return this.renderSeatMap(eventId);
+  }
+
   async reserveSeatTemporarily(
     eventId: string,
     seatId: string,
@@ -115,8 +124,18 @@ export class SeatMapService {
 
     this.reservations.set(reservation.id, reservation);
     seat.status = 'reserved';
+    this.refreshMetadata(seatMap);
 
     return { reserved: true, reservation, expiresAt };
+  }
+
+  async reserve_seat_temporarily(
+    eventId: string,
+    seatId: string,
+    userId: string,
+    durationMinutes: number = 10,
+  ): Promise<{ reserved: boolean; reservation?: SeatReservation; expiresAt?: Date }> {
+    return this.reserveSeatTemporarily(eventId, seatId, userId, durationMinutes);
   }
 
   async releaseExpiredReservation(reservationId: string): Promise<{ released: boolean }> {
@@ -133,8 +152,16 @@ export class SeatMapService {
       seat.status = 'available';
     }
 
+    if (seatMap) {
+      this.refreshMetadata(seatMap);
+    }
+
     this.reservations.delete(reservationId);
     return { released: true };
+  }
+
+  async release_expired_reservation(reservationId: string): Promise<{ released: boolean }> {
+    return this.releaseExpiredReservation(reservationId);
   }
 
   async getUserReservations(eventId: string, userId: string): Promise<SeatReservation[]> {
@@ -234,7 +261,8 @@ export class SeatMapService {
     const width = 1200;
     const height = 800;
     
-    let svg = `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">`;
+    let svg = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" style="touch-action:none">`;
+    svg += '<g id="seat-map-viewport">';
     svg += '<rect width="100%" height="100%" fill="#f5f5f5"/>';
     svg += '<text x="600" y="30" font-size="24" text-anchor="middle" font-weight="bold">Seat Map</text>';
 
@@ -248,10 +276,11 @@ export class SeatMapService {
         const color = seat.status === 'sold' ? '#ccc' : 
                      seat.status === 'reserved' ? '#ffa500' : 
                      seat.tier === 'premium' ? '#4a90e2' :
-                     seat.tier === 'vip' ? '#gold' : '#4caf50';
+                     seat.tier === 'vip' ? 'gold' : '#4caf50';
 
-        svg += `<circle cx="${seat.x + 50}" cy="${yOffset + seat.y}" r="8" fill="${color}" `;
+        svg += `<circle data-seat-id="${seat.id}" cx="${seat.x + 50}" cy="${yOffset + seat.y}" r="8" fill="${color}" `;
         svg += `stroke="${seat.obstructedView ? 'red' : 'black'}" stroke-width="${seat.obstructedView ? 2 : 1}"/>`;
+        svg += `<title>${seat.id}: ${seat.tier} - $${seat.price}${seat.obstructedView ? ' - obstructed view' : ''}</title>`;
         
         if (seat.accessible) {
           svg += `<text x="${seat.x + 50}" y="${yOffset + seat.y + 20}" font-size="10" text-anchor="middle">♿</text>`;
@@ -271,9 +300,28 @@ export class SeatMapService {
     svg += '<circle cx="150" cy="60" r="6" stroke="red" stroke-width="2" fill="white"/><text x="160" y="65" font-size="12">Obstructed View</text>';
     svg += '</g>';
 
+    svg += '</g>';
+    svg += '<script><![CDATA[';
+    svg += 'const svg=this.ownerSVGElement||this;';
+    svg += 'let scale=1,panning=false,startX=0,startY=0,offsetX=0,offsetY=0;';
+    svg += 'const viewport=svg.querySelector("#seat-map-viewport");';
+    svg += 'const apply=()=>viewport.setAttribute("transform",`translate(${offsetX} ${offsetY}) scale(${scale})`);';
+    svg += 'svg.addEventListener("wheel",e=>{e.preventDefault();const next=Math.max(1,Math.min(4,scale+(e.deltaY<0?0.2:-0.2)));scale=next;apply();},{passive:false});';
+    svg += 'svg.addEventListener("pointerdown",e=>{panning=true;startX=e.clientX-offsetX;startY=e.clientY-offsetY;svg.setPointerCapture(e.pointerId);});';
+    svg += 'svg.addEventListener("pointermove",e=>{if(panning){offsetX=e.clientX-startX;offsetY=e.clientY-startY;apply();}});';
+    svg += 'svg.addEventListener("pointerup",()=>{panning=false;});';
+    svg += ']]></script>';
     svg += '</svg>';
     
     return svg;
+  }
+
+  private refreshMetadata(seatMap: SeatMap): void {
+    const allSeats = seatMap.sections.flatMap(s => s.seats);
+    seatMap.metadata.totalSeats = allSeats.length;
+    seatMap.metadata.availableSeats = allSeats.filter(s => s.status === 'available').length;
+    seatMap.metadata.reservedSeats = allSeats.filter(s => s.status === 'reserved').length;
+    seatMap.metadata.soldSeats = allSeats.filter(s => s.status === 'sold').length;
   }
 
   private cleanupExpiredReservations() {

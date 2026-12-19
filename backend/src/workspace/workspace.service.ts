@@ -52,6 +52,10 @@ export class WorkspaceService {
     return workspace;
   }
 
+  async create_workspace(eventId: string, requesterId: string): Promise<Workspace> {
+    return this.createWorkspace(eventId, requesterId);
+  }
+
   async addWorkspaceMember(
     workspaceId: string,
     userId: string,
@@ -122,6 +126,14 @@ export class WorkspaceService {
     await this.workspaceRepository.save(workspace);
 
     return { version: workspace.version, applied };
+  }
+
+  async sync_workspace_changes(
+    workspaceId: string,
+    userId: string,
+    changes: WorkspaceChangeInputDto[],
+  ): Promise<{ version: number; applied: SyncedChangeResult[] }> {
+    return this.syncWorkspaceChanges(workspaceId, userId, changes);
   }
 
   private applyChange(
@@ -196,5 +208,15 @@ export class WorkspaceService {
     }
 
     return { resolved: false, field, reason: 'rejected' };
+  }
+
+  async resolve_edit_conflict(
+    workspaceId: string,
+    userId: string,
+    field: string,
+    resolution: 'accept' | 'reject',
+    payload?: any,
+  ) {
+    return this.resolveEditConflictManual(workspaceId, userId, field, resolution, payload);
   }
 }
