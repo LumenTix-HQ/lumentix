@@ -113,3 +113,73 @@ describe('MerchPreorderService.reserveVariantStock', () => {
     expect(row.stockReserved).toBe(40);
   });
 });
+
+// Issue #1849: a pre-order is picked up at the event, so the ticket used must
+// be for the event selling the merchandise.
+describe('MerchPreorderService.createMerchPreorder', () => {
+  async function buildService(ticket: { ownerId: string; eventId: string }) {
+    const variantRepository = makeVariantQueryBuilderRepo({ stockTotal: 10, stockReserved: 0 });
+    const findOne = variantRepository.findOne;
+    variantRepository.findOne = jest.fn(async () => ({
+      ...(await findOne()),
+      merchItemId: 'merch-1',
+    }));
+    const preorderRepository = {
+      create: jest.fn((data: object) => data),
+      save: jest.fn(async (data: object) => ({ id: 'preorder-1', ...data })),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        MerchPreorderService,
+        { provide: getRepositoryToken(MerchVariant), useValue: variantRepository },
+        { provide: getRepositoryToken(MerchPreorder), useValue: preorderRepository },
+        {
+          provide: MerchService,
+          useValue: {
+            getMerchItemById: jest.fn(async () => ({ id: 'merch-1', eventId: 'event-1' })),
+          },
+        },
+        {
+          provide: TicketsService,
+          useValue: { getTicketById: jest.fn(async () => ({ id: 'ticket-1', ...ticket })) },
+        },
+        { provide: EventsService, useValue: {} },
+      ],
+    }).compile();
+
+    return {
+      service: module.get<MerchPreorderService>(MerchPreorderService),
+      variantRepository,
+      preorderRepository,
+    };
+  }
+
+  it('creates a reserved pre-order for a ticket to the same event', async () => {
+    const { service, preorderRepository } = await buildService({
+      ownerId: 'buyer-1',
+      eventId: 'event-1',
+    });
+
+    const preorder = await service.createMerchPreorder(
+      { variantId: 'variant-1', ticketId: 'ticket-1', quantity: 2 },
+      'buyer-1',
+    );
+
+    expect(preorder).toMatchObject({ status: 'reserved', quantity: 2, buyerId: 'buyer-1' });
+    expect(preorderRepository.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a ticket for a different event without reserving stock', async () => {
+    const { service, variantRepository, preorderRepository } = await buildService({
+      ownerId: 'buyer-1',
+      eventId: 'event-2',
+    });
+
+    await expect(
+      service.createMerchPreorder({ variantId: 'variant-1', ticketId: 'ticket-1' }, 'buyer-1'),
+    ).rejects.toThrow(BadRequestException);
+    expect(variantRepository.createQueryBuilder).not.toHaveBeenCalled();
+    expect(preorderRepository.save).not.toHaveBeenCalled();
+  });
+});
