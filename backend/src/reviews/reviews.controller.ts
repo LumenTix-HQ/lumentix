@@ -55,6 +55,17 @@ export class ReviewsController {
     return this.sentimentService.generateSentimentSummary(eventId);
   }
 
+  @Get(':reviewId/sentiment')
+  @ApiOperation({
+    summary: 'Sentiment score, themes and driving terms for one review',
+  })
+  @ApiParam({ name: 'reviewId', format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'Review sentiment analysed.' })
+  @ApiResponse({ status: 404, description: 'Review not found.' })
+  analyzeReviewSentiment(@Param('reviewId', ParseUUIDPipe) reviewId: string) {
+    return this.sentimentService.analyzeStoredReviewSentiment(reviewId);
+  }
+
   @Post(':reviewId/flag-toxic')
   @ApiOperation({ summary: 'Assess a review for abuse and withhold it if toxic' })
   @ApiParam({ name: 'reviewId', format: 'uuid' })

@@ -88,6 +88,15 @@ export class MerchPreorderService {
       throw new ForbiddenException('Only the ticket holder can pre-order with this ticket');
     }
 
+    // Pre-orders are picked up at the event, so the ticket must be for the
+    // event selling this merchandise (Issue #1849).
+    const merchItem = await this.merchService.getMerchItemById(variant.merchItemId);
+    if (ticket.eventId !== merchItem.eventId) {
+      throw new BadRequestException(
+        'This ticket is not for the event selling this merchandise',
+      );
+    }
+
     await this.reserveVariantStock(variant.id, quantity);
 
     const preorder = this.preorderRepository.create({

@@ -197,6 +197,19 @@ export class IdentityService {
       );
     }
 
+    // A DID names one credential wherever it is presented for reuse, so a
+    // supplied DID must not already belong to another credential (Issue #1848).
+    if (dto.did) {
+      const didInUse = await this.credentialRepository.findOne({
+        where: { did: dto.did },
+      });
+      if (didInUse) {
+        throw new ConflictException(
+          `DID "${dto.did}" is already assigned to another credential.`,
+        );
+      }
+    }
+
     // Auto-generate DID if not supplied: did:lumentix:<uuid>
     const did = dto.did ?? `did:lumentix:${crypto.randomUUID()}`;
 

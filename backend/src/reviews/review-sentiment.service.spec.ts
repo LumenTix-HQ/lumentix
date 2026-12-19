@@ -167,6 +167,31 @@ describe('ReviewSentimentService', () => {
     });
   });
 
+  describe('analyzeStoredReviewSentiment', () => {
+    it('throws when the review does not exist', async () => {
+      mockReviewRepo.findOne.mockResolvedValue(null);
+      await expect(
+        service.analyzeStoredReviewSentiment('missing'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('scores the stored comment and rating like the summary does', async () => {
+      const stored = review({ comment: 'Great venue and amazing sound', rating: 5 });
+      mockReviewRepo.findOne.mockResolvedValue(stored);
+
+      const result = await service.analyzeStoredReviewSentiment('r1');
+
+      expect(result.reviewId).toBe('r1');
+      expect(result.eventId).toBe('e1');
+      expect(result.label).toBe('positive');
+      expect(result).toEqual(
+        expect.objectContaining(
+          service.analyzeReviewSentiment(stored.comment, stored.rating),
+        ),
+      );
+    });
+  });
+
   describe('flagToxicReview', () => {
     it('throws when the review does not exist', async () => {
       mockReviewRepo.findOne.mockResolvedValue(null);
