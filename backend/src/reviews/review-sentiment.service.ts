@@ -38,6 +38,11 @@ export interface SentimentSummary {
   summary: string;
 }
 
+export interface ReviewSentimentAnalysis extends SentimentAnalysis {
+  reviewId: string;
+  eventId: string;
+}
+
 export interface ToxicityAssessment {
   reviewId: string;
   isToxic: boolean;
@@ -135,6 +140,26 @@ export class ReviewSentimentService {
       drivers: drivers
         .sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
         .slice(0, 5),
+    };
+  }
+
+  /**
+   * Score one stored review (issue #1855): its comment, blended with its star
+   * rating, exactly as it counts towards the event's summary. Lets organizers
+   * and moderators see why a single review reads the way it does.
+   */
+  async analyzeStoredReviewSentiment(
+    reviewId: string,
+  ): Promise<ReviewSentimentAnalysis> {
+    const review = await this.reviewRepo.findOne({ where: { id: reviewId } });
+    if (!review) {
+      throw new NotFoundException(`Review ${reviewId} not found`);
+    }
+
+    return {
+      reviewId: review.id,
+      eventId: review.eventId,
+      ...this.analyzeReviewSentiment(review.comment, review.rating),
     };
   }
 
