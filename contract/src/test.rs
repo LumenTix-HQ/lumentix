@@ -8253,6 +8253,31 @@ fn test_refund_frees_venue_capacity() {
     assert_eq!(client.get_event(&event_id).tickets_sold, 0u32);
 }
 
+#[test]
+fn test_mass_refund_frees_venue_capacity() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, client) = create_test_contract(&env);
+    let organizer = Address::generate(&env);
+    let event_id = create_and_publish_event(&env, &client, &organizer);
+
+    client.set_venue_capacity(&event_id, &3u32, &organizer);
+
+    let buyer = Address::generate(&env);
+    client.purchase_ticket(&buyer, &event_id, &100i128);
+    client.purchase_ticket(&buyer, &event_id, &100i128);
+    assert_eq!(client.get_venue_capacity(&event_id).minted_count, 2u32);
+
+    client.cancel_event(&organizer, &event_id);
+    assert_eq!(client.execute_mass_refund(&organizer, &event_id), 2u32);
+
+    // Every refunded seat goes back, so the counter matches tickets_sold.
+    assert_eq!(client.get_event(&event_id).tickets_sold, 0u32);
+    assert_eq!(client.get_venue_capacity(&event_id).minted_count, 0u32);
+    assert_eq!(client.get_remaining_venue_capacity(&event_id), Some(3u32));
+}
+
 // ============================================================================
 // ESCROW PAYMENT SPLITS (Issue #1247)
 // ============================================================================

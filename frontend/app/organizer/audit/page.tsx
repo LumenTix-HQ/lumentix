@@ -52,7 +52,7 @@ export default function AuditLogPage() {
 
       {/* Content */}
       <div className="px-6 py-6 max-w-screen-2xl mx-auto">
-        <AuditLogViewer title="Event Audit Logs" />
+        <AuditLogViewer title="Event Audit Logs" basePath="/organizer/audit" />
       </div>
     </main>
   );

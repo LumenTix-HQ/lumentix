@@ -75,7 +75,14 @@ async function parseResponseError(response: Response): Promise<string> {
   return `Request failed with status ${response.status}`;
 }
 
-export function useAuditLogs(initialFilters: AuditLogFilters = {}): UseAuditLogsResult {
+/**
+ * `basePath` is the audit API to read from: the admin trail by default, or
+ * `/organizer/audit` for the organizer's own events (issue #1862).
+ */
+export function useAuditLogs(
+  initialFilters: AuditLogFilters = {},
+  basePath = '/admin/audit',
+): UseAuditLogsResult {
   const defaultFilters: AuditLogFilters = { page: 1, limit: 25, ...initialFilters };
 
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -107,7 +114,7 @@ export function useAuditLogs(initialFilters: AuditLogFilters = {}): UseAuditLogs
     setError(null);
 
     try {
-      const res = await fetch(`${PROXY_BASE}/admin/audit${qs}`, {
+      const res = await fetch(`${PROXY_BASE}${basePath}${qs}`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -143,7 +150,7 @@ export function useAuditLogs(initialFilters: AuditLogFilters = {}): UseAuditLogs
     } finally {
       setIsLoading(false);
     }
-  }, [filters]);
+  }, [filters, basePath]);
 
   /**
    * filter_by_action_type — convenience wrapper that sets an action filter
@@ -173,7 +180,7 @@ export function useAuditLogs(initialFilters: AuditLogFilters = {}): UseAuditLogs
       const endpoint = format === 'json' ? 'export/json' : 'export';
 
       try {
-        const res = await fetch(`${PROXY_BASE}/admin/audit/${endpoint}${qs}`, {
+        const res = await fetch(`${PROXY_BASE}${basePath}/${endpoint}${qs}`, {
           method: 'GET',
           headers: {
           },
@@ -199,7 +206,7 @@ export function useAuditLogs(initialFilters: AuditLogFilters = {}): UseAuditLogs
         setError(err instanceof Error ? err.message : 'Failed to export audit trail');
       }
     },
-    [filters],
+    [filters, basePath],
   );
 
   const setFilters = useCallback((next: AuditLogFilters) => {

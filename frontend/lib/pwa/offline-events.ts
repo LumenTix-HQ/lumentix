@@ -80,11 +80,14 @@ export function setOfflineUser(userId: string | null): void {
 /**
  * Build the endpoint list for a set of events, so a listing page can hand the
  * worker exactly the detail pages a user might open next.
+ *
+ * These are the `/api/proxy` URLs the api client actually reads (#1856), so
+ * the cached copies are the ones served back when the network is gone.
  */
 export function eventDataUrls(eventIds: string[], apiBase = ''): string[] {
   return [
-    `${apiBase}/api/events`,
-    ...eventIds.map((id) => `${apiBase}/api/events/${id}`),
+    `${apiBase}/api/proxy/events`,
+    ...eventIds.map((id) => `${apiBase}/api/proxy/events/${id}`),
   ];
 }
 
