@@ -297,6 +297,19 @@ describe('IdentityService', () => {
       ).rejects.toThrow(ConflictException);
     });
 
+    it('throws ConflictException when the supplied DID is already in use', async () => {
+      kycRepo.findOne.mockResolvedValue(makeKycDoc({ status: KycStatus.APPROVED }));
+      credRepo.findOne
+        .mockResolvedValueOnce(null) // no active credential for this provider
+        .mockResolvedValueOnce(makeCredential({ userId: 'other-user' })); // DID taken
+
+      await expect(
+        service.issueVerifiedCredential(ADMIN_ID, { ...baseDto, did: TEST_DID }),
+      ).rejects.toThrow(ConflictException);
+      expect(credRepo.findOne).toHaveBeenLastCalledWith({ where: { did: TEST_DID } });
+      expect(credRepo.create).not.toHaveBeenCalled();
+    });
+
     it('throws BadRequestException for an invalid expiresAt string', async () => {
       kycRepo.findOne.mockResolvedValue(makeKycDoc({ status: KycStatus.APPROVED }));
       credRepo.findOne.mockResolvedValue(null);

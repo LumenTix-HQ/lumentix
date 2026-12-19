@@ -114,6 +114,16 @@ export class AdminController {
     return this.adminService.listUsers(dto);
   }
 
+  // Declared before `users/:id`: Nest matches routes in declaration order, so
+  // `users/search` would otherwise hit `users/:id` and fail its UUID check
+  // (Issue #1853).
+  @Get('users/search')
+  @ApiOperation({ summary: 'Search users (issue #1459)' })
+  @ApiResponse({ status: 200, description: 'Users found' })
+  search_users(@Query() dto: ListAdminUsersDto) {
+    return this.adminService.search_users(dto);
+  }
+
   @Get('users/:id')
   @ApiOperation({ summary: 'Get user details' })
   @ApiResponse({ status: 200, description: 'User retrieved successfully' })
@@ -158,13 +168,6 @@ export class AdminController {
   @ApiResponse({ status: 200, description: 'User blocked successfully' })
   blockUser(@Param('id', ParseUUIDPipe) id: string) {
     return this.adminService.blockUser(id);
-  }
-
-  @Get('users/search')
-  @ApiOperation({ summary: 'Search users (issue #1459)' })
-  @ApiResponse({ status: 200, description: 'Users found' })
-  search_users(@Query() dto: ListAdminUsersDto) {
-    return this.adminService.search_users(dto);
   }
 
   @Patch('users/:id/role')
