@@ -149,11 +149,13 @@ export interface AuditLogViewerProps {
   resourceId?: string;
   /** Page title shown in the viewer header. */
   title?: string;
+  /** Audit API to read from; defaults to the admin trail (issue #1862). */
+  basePath?: string;
 }
 
 // ─── Main component ────────────────────────────────────────────────────────────
 
-export function AuditLogViewer({ resourceId, title = 'Audit Trail' }: AuditLogViewerProps) {
+export function AuditLogViewer({ resourceId, title = 'Audit Trail', basePath }: AuditLogViewerProps) {
   const {
     logs,
     total,
@@ -165,7 +167,7 @@ export function AuditLogViewer({ resourceId, title = 'Audit Trail' }: AuditLogVi
     setFilters,
     queryAuditLogs,
     exportAuditTrail,
-  } = useAuditLogs({ resourceId, page: 1, limit: 25 });
+  } = useAuditLogs({ resourceId, page: 1, limit: 25 }, basePath);
 
   // The search box is driven locally and pushed to the server on submit. Typing
   // a query fires a request per keystroke otherwise, which is both slow and

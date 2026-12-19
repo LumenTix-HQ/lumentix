@@ -110,21 +110,30 @@ pub fn set_venue_capacity(
 
 /// Advance the on-chain attendance counter for `event_id` by `quantity`.
 ///
-/// Fails with `VenueCapacityNotConfigured` when no capacity has been set and
+/// Fails with `InvalidAmount` for a zero `quantity`,
+/// `VenueCapacityNotConfigured` when no capacity has been set and
 /// `VenueCapacityExceeded` when the increment would push the counter past the
-/// maximum, leaving the counter untouched. Returns the new counter value.
+/// maximum (or past `u32::MAX`), leaving the counter untouched. Returns the new
+/// counter value.
 pub fn increment_attendance_counter(
     env: &Env,
     event_id: u64,
     quantity: u32,
 ) -> Result<u32, LumentixError> {
+    if quantity == 0 {
+        return Err(LumentixError::InvalidAmount);
+    }
     let mut capacity = get_venue_capacity(env, event_id)?;
 
-    let next = capacity.minted_count.saturating_add(quantity);
-    if next > capacity.max_capacity {
-        OverCapacityMintRejected::emit(env, event_id, quantity, capacity.max_capacity);
-        return Err(LumentixError::VenueCapacityExceeded);
-    }
+    // checked_add: a saturating add would pin an overflowing counter at
+    // u32::MAX, which passes the check when the capacity is u32::MAX.
+    let next = match capacity.minted_count.checked_add(quantity) {
+        Some(next) if next <= capacity.max_capacity => next,
+        _ => {
+            OverCapacityMintRejected::emit(env, event_id, quantity, capacity.max_capacity);
+            return Err(LumentixError::VenueCapacityExceeded);
+        }
+    };
 
     capacity.minted_count = next;
     store_capacity(env, &capacity);
@@ -205,7 +214,11 @@ fn check_against_capacity(
     capacity: &VenueCapacity,
     quantity: u32,
 ) -> Result<(), LumentixError> {
-    if capacity.minted_count.saturating_add(quantity) > capacity.max_capacity {
+    let fits = capacity
+        .minted_count
+        .checked_add(quantity)
+        .is_some_and(|total| total <= capacity.max_capacity);
+    if !fits {
         OverCapacityMintRejected::emit(
             env,
             capacity.event_id,

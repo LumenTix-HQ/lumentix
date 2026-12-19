@@ -59,6 +59,7 @@ export class CalendarController {
       endDate: event.endDate.toISOString(),
       location: event.location ?? undefined,
       uid: `event-${event.id}@lumentix`,
+      sequence: this.calendarSequence(event),
       url: `${this.getBaseUrl()}/events/${event.id}`,
     });
 
@@ -97,7 +98,11 @@ export class CalendarController {
       startDate: event.startDate.toISOString(),
       endDate: event.endDate.toISOString(),
       location: event.location ?? undefined,
-      uid: `ticket-${ticket.id}@lumentix`,
+      // Same UID and SEQUENCE scheme as CalendarService.syncCalendarUpdate and
+      // removeCancelledEvent, so the update and cancellation emails replace
+      // this entry instead of adding a second one (issue #1852).
+      uid: `event-${event.id}@lumentix`,
+      sequence: this.calendarSequence(event),
       attendeeEmail: (req.user as any).email ?? undefined,
       attendeeName: (req.user as any).displayName ?? (req.user as any).email ?? undefined,
       url: `${this.getBaseUrl()}/events/${event.id}`,
@@ -109,6 +114,15 @@ export class CalendarController {
       `attachment; filename="ticket-${ticket.id}.ics"`,
     );
     return res.send(icsContent);
+  }
+
+  /**
+   * RFC 5545 SEQUENCE for a downloaded invite: the event's `updatedAt` in epoch
+   * seconds, matching what the update and cancellation emails send, so a file
+   * downloaded after an edit is not treated as older than that edit.
+   */
+  private calendarSequence(event: Event): number {
+    return Math.floor(event.updatedAt.getTime() / 1000);
   }
 
   private getBaseUrl(): string {

@@ -56,11 +56,30 @@ const CACHEABLE_DATA_PATHS = [/\/events(\/|$|\?)/, /\/tickets(\/|$|\?)/];
 // network, and the browser must never answer them from a cache either.
 const NEVER_CACHE_PATH_PREFIXES = ['/api/auth/', '/api/proxy/'];
 
+// The app reads event listings, event details and ticket details through the
+// same /api/proxy/ route, so without an exception nothing could ever be
+// browsed offline (#1856). Only these GETs are let back in: the event
+// listing, one event by id and one ticket by id. Everything else under
+// /api/proxy/ (my-tickets, payments, verification, ...) stays uncached.
+const UUID_SEGMENT = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
+const OFFLINE_PROXY_READS = [
+  /^\/api\/proxy\/events\/?$/,
+  new RegExp(`^/api/proxy/events/${UUID_SEGMENT}/?$`),
+  new RegExp(`^/api/proxy/tickets/${UUID_SEGMENT}/?$`),
+];
+
+function isOfflineProxyRead(request) {
+  if (request.method !== 'GET') return false;
+  const { pathname } = new URL(request.url);
+  return OFFLINE_PROXY_READS.some((pattern) => pattern.test(pathname));
+}
+
 // Cache-first is safe only for immutable build output and the static shell.
 const STATIC_CACHE_PREFIXES = ['/_next/static/', '/icons/'];
 const STATIC_CACHE_EXACT = ['/offline', '/manifest.webmanifest'];
 
 function isNeverCacheable(request) {
+  if (isOfflineProxyRead(request)) return false;
   const url = new URL(request.url);
   return NEVER_CACHE_PATH_PREFIXES.some((prefix) =>
     url.pathname.startsWith(prefix)

@@ -1683,6 +1683,10 @@ impl LumentixContract {
 
         storage::set_event(&env, event_id, &event);
 
+        // Return the refunded seats to the on-chain venue capacity, as
+        // `refund_ticket` does, so the counter tracks tickets_sold (Issue #1861).
+        crate::venue_capacity::decrement_attendance_counter(&env, event_id, refunded_count);
+
         Ok(refunded_count)
     }
 
