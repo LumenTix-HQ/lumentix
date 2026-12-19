@@ -6,6 +6,7 @@ import { EventsController } from './events.controller';
 import { EventsService } from './events.service';
 import { TicketsService } from '../tickets/tickets.service';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { ConfigService } from '@nestjs/config';
 import { Event, EventStatus } from './entities/event.entity';
 import { Role } from '../common/decorators/roles.decorator';
 import { AuthenticatedRequest } from 'src/common/interfaces/authenticated-request.interface';
@@ -76,6 +77,7 @@ describe('EventsController', () => {
         { provide: StorageService, useValue: { uploadFile: jest.fn() } },
         RolesGuard,
         Reflector,
+        { provide: ConfigService, useValue: { get: jest.fn() } },
       ],
     }).compile();
 

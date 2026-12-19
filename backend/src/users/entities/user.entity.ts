@@ -10,6 +10,25 @@ import { Exclude } from 'class-transformer';
 import { UserRole } from '../enums/user-role.enum';
 import { UserStatus } from '../enums/user-status.enum';
 
+export type MfaMethod = 'totp' | 'sms';
+
+export interface UserMfaConfig {
+  enabled?: boolean;
+  method?: MfaMethod | null;
+  totpSecret?: string;
+  phoneNumber?: string;
+  backupCodes?: string[];
+  verifiedAt?: string;
+  lastTotpStep?: number;
+  pending?: {
+    method: MfaMethod;
+    totpSecret?: string;
+    phoneNumber?: string;
+    createdAt: string;
+  } | null;
+  smsCode?: { hash: string; expiresAt: string } | null;
+}
+
 @Entity('users')
 export class User {
   @PrimaryGeneratedColumn('uuid')
@@ -145,13 +164,12 @@ export class User {
   logoUrl: string;
 
   /**
-   * MFA configuration for organizers and admins.
-   * mfaEnabled: Whether MFA is currently active
-   * mfaMethod: 'totp' | 'sms' | null (method used for MFA)
-   * totpSecret: Base32-encoded TOTP secret (encrypted in DB)
-   * phoneNumber: SMS phone number for MFA (encrypted in DB, only populated if SMS is used)
-   * backupCodes: Array of backup codes for account recovery
-   * mfaVerifiedAt: Timestamp of last MFA verification
+   * MFA configuration (see MfaService). Secrets never leave the server:
+   * - totpSecret / phoneNumber are AES-256-GCM encrypted (EncryptionService)
+   * - backupCodes are SHA-256 hashes; the plaintext is shown once at enrolment
+   * - pending holds an enrolment that has not been confirmed with a code yet
+   * - smsCode is the hash + expiry of the last SMS code sent
+   * - lastTotpStep is the last accepted TOTP time step (replay protection)
    */
   @Column({
     type: 'jsonb',
@@ -159,14 +177,7 @@ export class User {
     default: null,
   })
   @Exclude()
-  mfaConfig: {
-    enabled?: boolean;
-    method?: 'totp' | 'sms' | null;
-    totpSecret?: string;
-    phoneNumber?: string;
-    backupCodes?: string[];
-    verifiedAt?: string;
-  } | null;
+  mfaConfig: UserMfaConfig | null;
 
   /**
    * Active MFA sessions with their creation and last verified timestamps

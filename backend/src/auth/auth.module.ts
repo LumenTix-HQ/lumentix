@@ -19,6 +19,8 @@ import { RedisModule } from '../redis/redis.module';
 import { MailerModule } from '../mailer/mailer.module';
 import { AuditModule } from '../audit/audit.module';
 import { PasswordResetCleanupTask } from './tasks/password-reset-cleanup.task';
+import { MfaModule } from './mfa/mfa.module';
+import { MfaController } from './mfa/mfa.controller';
 import type { StringValue } from 'ms';
 
 @Module({
@@ -28,6 +30,7 @@ import type { StringValue } from 'ms';
     MailerModule,
     AuditModule,
     RedisModule,
+    MfaModule,
     PassportModule,
     ConfigModule,
     JwtModule.registerAsync({
@@ -54,6 +57,6 @@ import type { StringValue } from 'ms';
     PasswordResetCleanupTask,
   ],
   exports: [BruteForceService, BruteForceGuard],
-  controllers: [AuthController],
+  controllers: [AuthController, MfaController],
 })
 export class AuthModule {}

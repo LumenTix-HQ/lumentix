@@ -4514,7 +4514,7 @@ fn test_batch_transfer_tickets_to_recipients_gives_each_guest_their_ticket() {
     recipients.push_back(guest_b.clone());
     recipients.push_back(guest_a.clone());
 
-    client.batch_transfer_tickets_to_recipients(&ticket_ids, &recipients, &booker);
+    client.batch_transfer_to_recipients(&ticket_ids, &recipients, &booker);
 
     assert_eq!(client.get_ticket_info(&ticket_ids.get(0).unwrap()).owner, guest_a);
     assert_eq!(client.get_ticket_info(&ticket_ids.get(1).unwrap()).owner, guest_b);
@@ -4537,7 +4537,7 @@ fn test_batch_transfer_tickets_to_recipients_rejects_length_mismatch() {
     let mut recipients = soroban_sdk::Vec::new(&env);
     recipients.push_back(guest);
 
-    let result = client.try_batch_transfer_tickets_to_recipients(&ticket_ids, &recipients, &booker);
+    let result = client.try_batch_transfer_to_recipients(&ticket_ids, &recipients, &booker);
     assert_eq!(result, Err(Ok(LumentixError::InvalidAmount)));
     for id in ticket_ids.iter() {
         assert_eq!(client.get_ticket_info(&id).owner, booker);
@@ -4561,7 +4561,7 @@ fn test_batch_transfer_tickets_to_recipients_rejects_self_as_recipient() {
     recipients.push_back(guest);
     recipients.push_back(booker.clone());
 
-    let result = client.try_batch_transfer_tickets_to_recipients(&ticket_ids, &recipients, &booker);
+    let result = client.try_batch_transfer_to_recipients(&ticket_ids, &recipients, &booker);
     assert_eq!(result, Err(Ok(LumentixError::InvalidAddress)));
     for id in ticket_ids.iter() {
         assert_eq!(client.get_ticket_info(&id).owner, booker);

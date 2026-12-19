@@ -5,6 +5,8 @@ export interface AuthenticatedUser {
   id: string;
   role: Role;
   email?: string;
+  /** True when the access token was issued after a second-factor check. */
+  mfa?: boolean;
 }
 
 export interface AuthenticatedRequest extends Request {

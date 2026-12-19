@@ -44,6 +44,7 @@ import { UpdateImageOrderDto } from './dto/update-image-order.dto';
 import { HistoricalAnalysisDto } from './dto/historical-analysis.dto';
 import { Roles, Role } from '../common/decorators/roles.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { OrganizerMfaGuard } from '../auth/guards/organizer-mfa.guard';
 import { AuthenticatedRequest } from '../common/interfaces/authenticated-request.interface';
 import { TicketsService } from '../tickets/tickets.service';
 import { Event, EventStatus } from './entities/event.entity';
@@ -54,7 +55,7 @@ import { PaginationDto } from '../common/pagination/dto/pagination.dto';
 @ApiTags('Events')
 @ApiBearerAuth()
 @Controller('events')
-@UseGuards(EventsAuthGuard, RolesGuard)
+@UseGuards(EventsAuthGuard, RolesGuard, OrganizerMfaGuard)
 @ApiResponse({ status: 401, description: 'Unauthorized' })
 @ApiResponse({ status: 403, description: 'Forbidden' })
 @ApiResponse({ status: 404, description: 'Resource not found' })
