@@ -272,3 +272,64 @@ describe('service worker write queue (#1780)', () => {
     expect(caches.delete).toHaveBeenCalledWith('lumentix-data-v1');
   });
 });
+
+describe('offline browsing of proxied event data (#1856)', () => {
+  const EVENT_ID = '11111111-1111-4111-8111-111111111111';
+  const TICKET_ID = '22222222-2222-4222-8222-222222222222';
+
+  it.each([
+    '/api/proxy/events',
+    `/api/proxy/events/${EVENT_ID}`,
+    `/api/proxy/tickets/${TICKET_ID}`,
+  ])('caches GET %s network-first', async (path) => {
+    const { runFetch, fetchImpl, cache } = loadServiceWorker();
+    fetchImpl.mockResolvedValueOnce(new Response('{"data":[]}', { status: 200 }));
+
+    const { event, response } = runFetch(path, {
+      headers: { accept: 'application/json' },
+    });
+
+    expect(event.respondWith).toHaveBeenCalled();
+    await response;
+    expect(fetchImpl).toHaveBeenCalled();
+    expect(cache.put).toHaveBeenCalled();
+  });
+
+  it('serves the cached event listing when the network is gone', async () => {
+    const { runFetch, fetchImpl, cache } = loadServiceWorker();
+    fetchImpl.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    cache.match.mockResolvedValueOnce(new Response('{"data":["cached"]}', { status: 200 }));
+
+    const { response } = runFetch('/api/proxy/events', {
+      headers: { accept: 'application/json' },
+    });
+    const result = (await response) as Response;
+
+    expect(result.status).toBe(200);
+    expect(result.headers.get('X-Lumentix-Offline')).toBe('true');
+    expect(await result.text()).toContain('cached');
+  });
+
+  it.each([
+    '/api/proxy/payments/history',
+    `/api/proxy/events/${EVENT_ID}/attendees`,
+    '/api/proxy/tickets/verify-qr',
+  ])('still never intercepts GET %s', (path) => {
+    const { runFetch, fetchImpl, cache } = loadServiceWorker();
+
+    const { event } = runFetch(path, { headers: { accept: 'application/json' } });
+
+    expect(event.respondWith).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it('precaches the proxied URLs the api client reads', async () => {
+    const { eventDataUrls } = await import('../lib/pwa/offline-events');
+
+    expect(eventDataUrls([EVENT_ID])).toEqual([
+      '/api/proxy/events',
+      `/api/proxy/events/${EVENT_ID}`,
+    ]);
+  });
+});
