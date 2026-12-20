@@ -8,6 +8,7 @@ import { isOrganizerOrAdmin } from "@/lib/auth/roles";
 import { useKioskScanner } from "@/hooks/useKioskScanner";
 import { ScanTarget } from "@/components/kiosk/ScanTarget";
 import { ScanResultDisplay } from "@/components/kiosk/ScanResultDisplay";
+import { launch_kiosk_mode } from "@/components/kiosk/kioskMode";
 
 export default function KioskPage({ params }: { params: { id: string } }) {
   const router = useRouter();
@@ -18,10 +19,8 @@ export default function KioskPage({ params }: { params: { id: string } }) {
 
   // eslint-disable-next-line @typescript-eslint/naming-convention -- Public function name specified by the issue.
   async function launchKioskMode() {
-    try {
-      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
-      setFullscreenMessage("");
-    } catch { setFullscreenMessage("Full-screen is unavailable. The kiosk is ready in this tab."); }
+    const message = await launch_kiosk_mode();
+    setFullscreenMessage(message);
   }
 
   useEffect(() => {

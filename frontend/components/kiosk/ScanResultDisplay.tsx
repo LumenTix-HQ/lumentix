@@ -17,6 +17,11 @@ export function showAttendeePhoto(photoUrl?: string): string | undefined {
   catch { return undefined; }
 }
 
+// eslint-disable-next-line @typescript-eslint/naming-convention -- Public function name specified by the issue.
+export function show_attendee_photo(photoUrl?: string): string | undefined {
+  return showAttendeePhoto(photoUrl);
+}
+
 function AttendeePhoto({ name, photoUrl }: { name?: string; photoUrl?: string }) {
   const [failed, setFailed] = useState(false);
   const source = showAttendeePhoto(photoUrl);
@@ -34,6 +39,11 @@ function AttendeePhoto({ name, photoUrl }: { name?: string; photoUrl?: string })
 // eslint-disable-next-line @typescript-eslint/naming-convention -- Public function name specified by the issue.
 export function displayScanResult(result: ScanResult): string {
   return result.outcome === 'success' ? 'Checked In' : 'Not Verified';
+}
+
+// eslint-disable-next-line @typescript-eslint/naming-convention -- Public function name specified by the issue.
+export function display_scan_result(result: ScanResult): string {
+  return displayScanResult(result);
 }
 
 export interface ScanResultDisplayProps {
