@@ -2907,7 +2907,7 @@ impl LumentixContract {
     /// check without validating the recipient at all (despite the name),
     /// and its being unused meant a batch with a duplicate ticket ID, an
     /// empty list, or a self-transfer was never actually rejected.
-    fn validate_batch_recipients(
+    pub fn validate_batch_recipients(
         env: &Env,
         ticket_ids: &Vec<u64>,
         recipients: &Vec<Address>,
@@ -2942,7 +2942,7 @@ impl LumentixContract {
     }
 
     /// Emit batch transfer events
-    fn emit_batch_transfer_events(env: &Env, from: Address, to: Address, ticket_ids: Vec<u64>) {
+    pub fn emit_batch_transfer_events(env: &Env, from: Address, to: Address, ticket_ids: Vec<u64>) {
         BatchTicketsTransferred::emit(env, from, to, ticket_ids);
     }
 
