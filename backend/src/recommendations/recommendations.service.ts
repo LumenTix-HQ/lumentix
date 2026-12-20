@@ -345,6 +345,29 @@ export class RecommendationsService {
     return this.generateRecommendations(userId, limit, viewedEventIds);
   }
 
+  // Snake_case aliases matching issue naming.
+  async build_user_profile_vector(
+    userId: string,
+    viewedEventIds: readonly string[] = [],
+  ) {
+    return this.buildUserProfileVector(userId, viewedEventIds);
+  }
+
+  async compute_similarity_scores(
+    profileVector: any,
+    candidates: readonly Event[],
+  ) {
+    return this.computeSimilarityScores(profileVector, candidates);
+  }
+
+  async rank_recommendations(
+    userId: string,
+    limit = 5,
+    viewedEventIds: readonly string[] = [],
+  ): Promise<RecommendationResponse> {
+    return this.rankRecommendations(userId, limit, viewedEventIds);
+  }
+
   /** Persist or refresh the user's explicit preference rows (#1243). */
   async updateUserPreferences(
     userId: string,
