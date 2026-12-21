@@ -144,3 +144,35 @@ fn offline_proofs_expire() {
     let result = client.try_validate_ticket_offline(&event_id, &ticket_id, &proof.proof_hash);
     assert_eq!(result, Err(Ok(LumentixError::ValidationProofExpired)));
 }
+
+#[test]
+fn offline_proof_is_rejected_after_ticket_transfer() {
+    let env = Env::default();
+    let client = setup(&env);
+    let organizer = Address::generate(&env);
+    let event_id = publish_event(&env, &client, &organizer);
+    let holder = Address::generate(&env);
+    let new_holder = Address::generate(&env);
+    let ticket_id = client.purchase_ticket(&holder, &event_id, &100i128);
+
+    client.cache_validation_proofs(&organizer, &event_id, &vec![&env, ticket_id], &3_600u64);
+    let proof = client.get_validation_proof(&ticket_id).unwrap();
+    client.transfer_ticket(&ticket_id, &holder, &new_holder);
+
+    let validation = client.try_validate_ticket_offline(&event_id, &ticket_id, &proof.proof_hash);
+    assert_eq!(validation, Err(Ok(LumentixError::ValidationProofMismatch)));
+
+    let scan = OfflineScanRecord {
+        ticket_id,
+        proof_hash: proof.proof_hash,
+        scanned_at: NOW + 10,
+        scanner_id: String::from_str(&env, "gate-1"),
+    };
+    let results = client.sync_offline_scans(&organizer, &event_id, &vec![&env, scan]);
+    let result = results.get(0).unwrap();
+    assert!(!result.accepted);
+    assert_eq!(
+        result.reason_code,
+        LumentixError::ValidationProofMismatch as u32
+    );
+}

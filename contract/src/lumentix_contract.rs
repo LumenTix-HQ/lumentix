@@ -8237,6 +8237,9 @@ impl LumentixContract {
         // A proof stays cached after the ticket is spent; re-check live state
         // so a replayed scan cannot admit the same holder twice.
         let ticket = storage::get_ticket(&env, ticket_id)?;
+        if ticket.owner != proof.owner {
+            return Err(LumentixError::ValidationProofMismatch);
+        }
         if ticket.revoked {
             return Err(LumentixError::RevokedTicket);
         }
@@ -8387,6 +8390,9 @@ impl LumentixContract {
             Err(_) => return Some(LumentixError::TicketNotFound as u32),
         };
 
+        if ticket.owner != proof.owner {
+            return Some(LumentixError::ValidationProofMismatch as u32);
+        }
         if ticket.revoked {
             return Some(LumentixError::RevokedTicket as u32);
         }
